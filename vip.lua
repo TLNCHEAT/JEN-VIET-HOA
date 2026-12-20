@@ -95,6 +95,45 @@ task.spawn(function() while true do task.wait(5) if CFG.ESP and CFG.BOT then pca
 local E={}
 local counts={enemy=0,bot=0,total=0,team=nil}
 
+local function getBodyParts(ch)
+local list={}
+for _,d in ipairs(ch:GetDescendants()) do
+if d:IsA("BasePart") and d.Name~="HumanoidRootPart" and d.Transparency<0.9 then
+local ok=true
+local anc=d.Parent
+while anc and anc~=ch do
+if anc:IsA("Accessory") or anc:IsA("Accoutrement") or anc:IsA("Tool") then ok=false break end
+anc=anc.Parent end
+if ok then table.insert(list,d) end end end
+return list end
+
+local function calcScreenBox(ch,o,cam)
+local parts=o.parts
+if not parts or #parts==0 or not parts[1].Parent then
+o.parts=getBodyParts(ch) parts=o.parts end
+if not parts or #parts==0 then return nil end
+local minW=Vector3.new(math.huge,math.huge,math.huge)
+local maxW=Vector3.new(-math.huge,-math.huge,-math.huge)
+for _,p in ipairs(parts) do
+if p.Parent then
+local cf=p.CFrame local s=p.Size*0.5
+for _,sx in ipairs({-1,1}) do for _,sy in ipairs({-1,1}) do for _,sz in ipairs({-1,1}) do
+local wp=cf*Vector3.new(sx*s.X,sy*s.Y,sz*s.Z)
+minW=Vector3.new(math.min(minW.X,wp.X),math.min(minW.Y,wp.Y),math.min(minW.Z,wp.Z))
+maxW=Vector3.new(math.max(maxW.X,wp.X),math.max(maxW.Y,wp.Y),math.max(maxW.Z,wp.Z))
+end end end end end
+if minW.X==math.huge then return nil end
+local minX,minY,maxX,maxY=math.huge,math.huge,-math.huge,-math.huge
+for _,x in ipairs({minW.X,maxW.X}) do for _,y in ipairs({minW.Y,maxW.Y}) do for _,z in ipairs({minW.Z,maxW.Z}) do
+local sp=cam:WorldToScreenPoint(Vector3.new(x,y,z))
+if sp.Z<=0 then return nil end
+if sp.X<minX then minX=sp.X end
+if sp.X>maxX then maxX=sp.X end
+if sp.Y<minY then minY=sp.Y end
+if sp.Y>maxY then maxY=sp.Y end
+end end end
+return minX,minY,maxX,maxY end
+
 local function getBones(ch)
 local B={} local h=ch:FindFirstChild("Head")
 local ut=ch:FindFirstChild("UpperTorso") local lt=ch:FindFirstChild("LowerTorso")
@@ -124,7 +163,7 @@ head=D.new("Circle"),snap=D.new("Line"),
 name=D.new("Text"),dist=D.new("Text")}
 o.hd=ch:FindFirstChild("Head")
 o.rt=ch:FindFirstChild("HumanoidRootPart")
-o.lt=ch:FindFirstChild("LowerTorso") or ch:FindFirstChild("Torso")
+o.parts=getBodyParts(ch)
 o.bones=getBones(ch)
 for i=1,4 do local l=D.new("Line") l.Color=col l.Thickness=2 l.Transparency=.05 table.insert(o.C,l) end
 for i=1,6 do local l=D.new("Line") l.Color=col l.Thickness=1.5 l.Transparency=.15 table.insert(o.B,l) end
@@ -150,45 +189,29 @@ o.hpBg:Remove() o.hpFill:Remove() o.head:Remove()
 o.snap:Remove() o.name:Remove() o.dist:Remove() end) end
 
 local function upd(ch,o,cam,mp)
-if not o.hd or not o.hd.Parent then o.hd=ch:FindFirstChild("Head") end
-if not o.rt or not o.rt.Parent then o.rt=ch:FindFirstChild("HumanoidRootPart") or o.hd end
-if not o.lt or not o.lt.Parent then o.lt=ch:FindFirstChild("LowerTorso") or ch:FindFirstChild("Torso") end
-if not o.hd or not o.rt then hide(o) return end
+if not o.rt or not o.rt.Parent then o.rt=ch:FindFirstChild("HumanoidRootPart") end
+if not o.rt then hide(o) return end
 local d=(o.rt.Position-mp).Magnitude
 if d>CFG.MAXD then hide(o) return end
-
--- Dùng WorldToScreenPoint để khớp trực tiếp với Drawing (không lệch)
-local hs,hon=cam:WorldToScreenPoint(o.hd.Position+Vector3.new(0,.6,0))
-local base=(o.lt and o.lt.Position or o.rt.Position)-Vector3.new(0,2.5,0)
-local fs,fon=cam:WorldToScreenPoint(base)
-if not hon or not fon then hide(o) return end
-
-local topY=math.min(hs.Y,fs.Y)
-local botY=math.max(hs.Y,fs.Y)
-local rawH=botY-topY
-local H=math.clamp(rawH,26,600)
-local cy=(topY+botY)/2
-local y1=cy-H/2
-local y2=cy+H/2
-local cx=hs.X
-local Wd=math.max(H*.55,18)
-local x1=cx-Wd/2
-local x2=cx+Wd/2
+local minX,minY,maxX,maxY=calcScreenBox(ch,o,cam)
+if not minX then hide(o) return end
+local H=maxY-minY
+local Wd=maxX-minX
+if H<10 or Wd<4 then hide(o) return end
 local cl=math.clamp(math.min(Wd,H)*.22,3,18)
-
 local C=o.C
-C[1].From=Vector2.new(x1,y1) C[1].To=Vector2.new(x1+cl,y1) C[1].Visible=true
-C[2].From=Vector2.new(x1,y1) C[2].To=Vector2.new(x1,y1+cl) C[2].Visible=true
-C[3].From=Vector2.new(x2-cl,y1) C[3].To=Vector2.new(x2,y1) C[3].Visible=true
-C[4].From=Vector2.new(x2,y1) C[4].To=Vector2.new(x2,y1+cl) C[4].Visible=true
+C[1].From=Vector2.new(minX,minY) C[1].To=Vector2.new(minX+cl,minY) C[1].Visible=true
+C[2].From=Vector2.new(minX,minY) C[2].To=Vector2.new(minX,minY+cl) C[2].Visible=true
+C[3].From=Vector2.new(maxX-cl,minY) C[3].To=Vector2.new(maxX,minY) C[3].Visible=true
+C[4].From=Vector2.new(maxX,minY) C[4].To=Vector2.new(maxX,minY+cl) C[4].Visible=true
 
 local hh=hum(ch) local pc=hh and math.clamp(hh.Health/hh.MaxHealth,0,1) or 0
-local bx=x1-6
-o.hpBg.Position=Vector2.new(bx,y1) o.hpBg.Size=Vector2.new(4,H) o.hpBg.Visible=CFG.HPBAR
-o.hpFill.Position=Vector2.new(bx,y1+H*(1-pc)) o.hpFill.Size=Vector2.new(4,H*pc)
+local bx=minX-6
+o.hpBg.Position=Vector2.new(bx,minY) o.hpBg.Size=Vector2.new(4,H) o.hpBg.Visible=CFG.HPBAR
+o.hpFill.Position=Vector2.new(bx,minY+H*(1-pc)) o.hpFill.Size=Vector2.new(4,H*pc)
 o.hpFill.Color=Color3.fromHSV(.33*pc,1,1) o.hpFill.Visible=CFG.HPBAR
 
-local hd2,hon2=cam:WorldToScreenPoint(o.hd.Position)
+local hd2,hon2=cam:WorldToScreenPoint(o.hd and o.hd.Position or o.rt.Position)
 if hon2 and CFG.HEAD_CIRCLE then
 o.head.Position=Vector2.new(hd2.X,hd2.Y)
 o.head.Radius=math.clamp(H*.11,6,26) o.head.Visible=true
@@ -209,14 +232,13 @@ else for i=1,#B do B[i].Visible=false end end
 
 local vp=cam.ViewportSize
 o.snap.From=Vector2.new(vp.X/2,vp.Y)
-o.snap.To=Vector2.new(cx,y2) o.snap.Visible=CFG.SNAP
-o.name.Position=Vector2.new(cx,y1-18)
+o.snap.To=Vector2.new((minX+maxX)/2,maxY) o.snap.Visible=CFG.SNAP
+o.name.Position=Vector2.new((minX+maxX)/2,minY-18)
 o.name.Text=ch.Name o.name.Visible=true
 local meters=math.floor(d/3.14)
-o.dist.Position=Vector2.new(cx,y2+4)
+o.dist.Position=Vector2.new((minX+maxX)/2,maxY+4)
 o.dist.Text="["..meters.."m]" o.dist.Visible=true end
 
--- Cập nhật ESP SAU khi camera đã chốt ở Last.Value+2
 R:BindToRenderStep("DZ_ESP",Enum.RenderPriority.Last.Value+3,function()
 local cam=W.CurrentCamera if not cam then return end
 local mc=LP.Character local mr=mc and mc:FindFirstChild("HumanoidRootPart")
