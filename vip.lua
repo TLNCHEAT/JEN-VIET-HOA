@@ -5,13 +5,12 @@ local U=game:GetService("UserInputService")
 local RS=game:GetService("ReplicatedStorage")
 local LP=P.LocalPlayer
 
-local CFG={ESP=true,BOT=true,SKEL=true,HEAD_CIRCLE=true,SNAP=false,HPBAR=true,
-AIM=true,FIRE_AIM=true,WALL=true,NO_REC=true,HEAD=true,
-AIM_BOT=true,IGNORE_MOVING=true,
-SPEED=false,SPD_VAL=45,FOV=160,MAXD=1000,SMOOTH=0.22}
+local CFG={ESP=false,BOT=false,SKEL=false,HEAD_CIRCLE=false,SNAP=false,HPBAR=false,
+AIM=false,FIRE_AIM=false,AUTO_AIM=false,WALL=false,NO_REC=false,HEAD=true,
+AIM_BOT=false,IGNORE_MOVING=true,SPEED=false,SPD_VAL=45,
+FOV=450,MAXD=1500,SMOOTH=0.35}
 
 local aiming=false
-local isFireHeld=false
 local snapUntil=0
 local burstPos=nil
 local locked=nil
@@ -20,11 +19,11 @@ local D=Drawing
 local useD=false
 local rectType="Square"
 if D and D.new then
-local ok,test=pcall(function() return D.new("Square") end)
-if ok and test then pcall(function() test:Remove() end) useD=true rectType="Square"
+local ok,t=pcall(function() return D.new("Square") end)
+if ok and t then pcall(function() t:Remove() end) useD=true rectType="Square"
 else
-local ok2,test2=pcall(function() return D.new("Rectangle") end)
-if ok2 and test2 then pcall(function() test2:Remove() end) useD=true rectType="Rectangle" end end end
+local ok2,t2=pcall(function() return D.new("Rectangle") end)
+if ok2 and t2 then pcall(function() t2:Remove() end) useD=true rectType="Rectangle" end end end
 
 local function getTeam(p)
 if not p then return nil end
@@ -43,7 +42,6 @@ if a==nil or b==nil then return false end
 return tostring(a)~=tostring(b) end
 local function hum(c) return c and c:FindFirstChildOfClass("Humanoid") end
 local function alive(c) local h=hum(c) return h and h.Health>0 end
-local function isPC(ch) for _,p in ipairs(P:GetPlayers()) do if p.Character==ch then return p end end end
 
 local FT=Enum.RaycastFilterType.Exclude
 pcall(function() if not FT then FT=Enum.RaycastFilterType.Blacklist end end)
@@ -54,7 +52,6 @@ q.FilterDescendantsInstances=fi
 pcall(function() q.RespectCanCollide=true end)
 local r=W:Raycast(f,t-f,q)
 return (not r) or (r.Instance and r.Instance.Transparency>=0.9) end
-
 local function isVis(ch,pt)
 if not pt then return false end
 local c=W.CurrentCamera if not c then return false end
@@ -62,7 +59,6 @@ if rayC(c.CFrame.Position,pt.Position,ch) then return true end
 local lh=LP.Character and LP.Character:FindFirstChild("Head")
 if lh then return rayC(lh.Position,pt.Position,ch) end
 return false end
-
 local function getPart(ch,wall)
 local nm=CFG.HEAD and {"Head","UpperTorso","Torso","HumanoidRootPart"} or {"UpperTorso","Torso","HumanoidRootPart","Head"}
 for _,n in ipairs(nm) do
@@ -77,8 +73,7 @@ fg.Name="DZ_FOV" fg.IgnoreGuiInset=true fg.ResetOnSpawn=false fg.DisplayOrder=5
 fg.Parent=LP:WaitForChild("PlayerGui")
 local ring=Instance.new("Frame",fg)
 ring.BackgroundTransparency=1 ring.AnchorPoint=Vector2.new(.5,.5)
-ring.Position=UDim2.fromScale(.5,.5)
-ring.Size=UDim2.new(0,CFG.FOV,0,CFG.FOV) ring.Visible=false
+ring.Position=UDim2.fromScale(.5,.5) ring.Size=UDim2.new(0,CFG.FOV,0,CFG.FOV) ring.Visible=false
 Instance.new("UICorner",ring).CornerRadius=UDim.new(1,0)
 local stk=Instance.new("UIStroke",ring)
 stk.Color=Color3.fromRGB(255,255,255) stk.Thickness=1.5 stk.Transparency=.35
@@ -161,54 +156,68 @@ if not o.lt or not o.lt.Parent then o.lt=ch:FindFirstChild("LowerTorso") or ch:F
 if not o.hd or not o.rt then hide(o) return end
 local d=(o.rt.Position-mp).Magnitude
 if d>CFG.MAXD then hide(o) return end
-local hs,hon=cam:WorldToViewportPoint(o.hd.Position+Vector3.new(0,.6,0))
+
+-- Dùng WorldToScreenPoint để khớp trực tiếp với Drawing (không lệch)
+local hs,hon=cam:WorldToScreenPoint(o.hd.Position+Vector3.new(0,.6,0))
 local base=(o.lt and o.lt.Position or o.rt.Position)-Vector3.new(0,2.5,0)
-local fs,fon=cam:WorldToViewportPoint(base)
+local fs,fon=cam:WorldToScreenPoint(base)
 if not hon or not fon then hide(o) return end
-local rawH=math.abs(fs.Y-hs.Y)
-local H=math.clamp(rawH,28,420)
-local centerY=(hs.Y+fs.Y)/2
-local y1=centerY-H/2 local y2=centerY+H/2
-local Wd=math.max(H*.55,16)
-local x1=hs.X-Wd/2 local x2=hs.X+Wd/2
+
+local topY=math.min(hs.Y,fs.Y)
+local botY=math.max(hs.Y,fs.Y)
+local rawH=botY-topY
+local H=math.clamp(rawH,26,600)
+local cy=(topY+botY)/2
+local y1=cy-H/2
+local y2=cy+H/2
+local cx=hs.X
+local Wd=math.max(H*.55,18)
+local x1=cx-Wd/2
+local x2=cx+Wd/2
 local cl=math.clamp(math.min(Wd,H)*.22,3,18)
+
 local C=o.C
 C[1].From=Vector2.new(x1,y1) C[1].To=Vector2.new(x1+cl,y1) C[1].Visible=true
 C[2].From=Vector2.new(x1,y1) C[2].To=Vector2.new(x1,y1+cl) C[2].Visible=true
 C[3].From=Vector2.new(x2-cl,y1) C[3].To=Vector2.new(x2,y1) C[3].Visible=true
 C[4].From=Vector2.new(x2,y1) C[4].To=Vector2.new(x2,y1+cl) C[4].Visible=true
+
 local hh=hum(ch) local pc=hh and math.clamp(hh.Health/hh.MaxHealth,0,1) or 0
 local bx=x1-6
 o.hpBg.Position=Vector2.new(bx,y1) o.hpBg.Size=Vector2.new(4,H) o.hpBg.Visible=CFG.HPBAR
 o.hpFill.Position=Vector2.new(bx,y1+H*(1-pc)) o.hpFill.Size=Vector2.new(4,H*pc)
 o.hpFill.Color=Color3.fromHSV(.33*pc,1,1) o.hpFill.Visible=CFG.HPBAR
-local hd2,hon2=cam:WorldToViewportPoint(o.hd.Position)
+
+local hd2,hon2=cam:WorldToScreenPoint(o.hd.Position)
 if hon2 and CFG.HEAD_CIRCLE then
 o.head.Position=Vector2.new(hd2.X,hd2.Y)
-o.head.Radius=math.clamp(H*.11,6,24) o.head.Visible=true
+o.head.Radius=math.clamp(H*.11,6,26) o.head.Visible=true
 else o.head.Visible=false end
+
 local B=o.B
 if CFG.SKEL and o.bones and #o.bones>0 then
 for i=1,#B do
 if i<=#o.bones then
 local a,b=o.bones[i][1],o.bones[i][2]
 if a and b and a.Parent and b.Parent then
-local ap,aon=cam:WorldToViewportPoint(a.Position)
-local bp,bon=cam:WorldToViewportPoint(b.Position)
+local ap,aon=cam:WorldToScreenPoint(a.Position)
+local bp,bon=cam:WorldToScreenPoint(b.Position)
 if aon and bon then B[i].From=Vector2.new(ap.X,ap.Y) B[i].To=Vector2.new(bp.X,bp.Y) B[i].Visible=true
 else B[i].Visible=false end else B[i].Visible=false end
 else B[i].Visible=false end end
 else for i=1,#B do B[i].Visible=false end end
+
 local vp=cam.ViewportSize
 o.snap.From=Vector2.new(vp.X/2,vp.Y)
-o.snap.To=Vector2.new((x1+x2)/2,y2) o.snap.Visible=CFG.SNAP
-o.name.Position=Vector2.new((x1+x2)/2,y1-18)
+o.snap.To=Vector2.new(cx,y2) o.snap.Visible=CFG.SNAP
+o.name.Position=Vector2.new(cx,y1-18)
 o.name.Text=ch.Name o.name.Visible=true
 local meters=math.floor(d/3.14)
-o.dist.Position=Vector2.new((x1+x2)/2,y2+4)
+o.dist.Position=Vector2.new(cx,y2+4)
 o.dist.Text="["..meters.."m]" o.dist.Visible=true end
 
-R.RenderStepped:Connect(function()
+-- Cập nhật ESP SAU khi camera đã chốt ở Last.Value+2
+R:BindToRenderStep("DZ_ESP",Enum.RenderPriority.Last.Value+3,function()
 local cam=W.CurrentCamera if not cam then return end
 local mc=LP.Character local mr=mc and mc:FindFirstChild("HumanoidRootPart")
 local mp=mr and mr.Position or cam.CFrame.Position
@@ -237,7 +246,7 @@ counts.enemy=en counts.bot=bc counts.total=tot
 for ch,o in pairs(E) do if not seen[ch] then hide(o) end end
 for ch,o in pairs(E) do if not ch.Parent or not alive(ch) then del(o) E[ch]=nil end end end)
 else
--- Fallback Highlight + Billboard
+-- Fallback
 local function mk(ch,col,isBot)
 local h=Instance.new("Highlight",ch) h.Name=isBot and "BEH" or "EH"
 h.FillColor=col h.OutlineColor=col h.FillTransparency=.55 h.Adornee=ch
@@ -280,8 +289,8 @@ d.n.Text="[BOT] "..b.Name d.hp.Text=math.floor(h.Health).."HP | "..math.floor(dd
 counts.enemy=en counts.bot=bc counts.total=tot end) end
 local function botAllowed(b)
 if not CFG.AIM_BOT then return false end
-local nm=b.Name:lower()
 if CFG.IGNORE_MOVING then
+local nm=b.Name:lower()
 if nm:find("runner") then return false end
 local rt=b:FindFirstChild("HumanoidRootPart")
 if rt then
@@ -289,66 +298,77 @@ local v=rt.AssemblyLinearVelocity
 if v and v.Magnitude>2.5 then return false end end end
 return true end
 
-local function findTarget()
+local function findTarget(ignoreFov)
 local cam=W.CurrentCamera if not cam then return nil end
 local sc=Vector2.new(cam.ViewportSize.X/2,cam.ViewportSize.Y/2)
-local rad=CFG.FOV/2
+local rad=ignoreFov and 99999 or (CFG.FOV/2)
 local best,bd=nil,nil
-local function cc(ch,isBot)
+local function cc(ch)
 if not alive(ch) then return end
 local pt=getPart(ch,CFG.WALL) if not pt then return end
-local s,on=cam:WorldToViewportPoint(pt.Position) if not on then return end
+local s,on=cam:WorldToScreenPoint(pt.Position) if not on then return end
 local dx,dy=s.X-sc.X,s.Y-sc.Y local dd=math.sqrt(dx*dx+dy*dy)
 if dd<=rad and (not bd or dd<bd) then best,bd=ch,dd end end
 for _,p in ipairs(P:GetPlayers()) do
-if p~=LP and isEnemy(p) and p.Character then cc(p.Character,false) end end
+if p~=LP and isEnemy(p) and p.Character then cc(p.Character) end end
 if CFG.AIM_BOT then
-for _,b in ipairs(bots) do if b.Parent and botAllowed(b) then cc(b,true) end end end
+for _,b in ipairs(bots) do if b.Parent and botAllowed(b) then cc(b) end end end
 return best end
 
 local function lockPart(ch) return getPart(ch,CFG.WALL) or getPart(ch,false) end
-local function aimAtPos(pos,alpha)
+local function setCam(pos,alpha)
 if not pos then return end
 local cam=W.CurrentCamera if not cam then return end
 local want=CFrame.lookAt(cam.CFrame.Position,pos)
-cam.CFrame=cam.CFrame:Lerp(want,math.clamp(alpha or CFG.SMOOTH,.05,1)) end
+if alpha>=1 then cam.CFrame=want
+else cam.CFrame=cam.CFrame:Lerp(want,math.clamp(alpha,.05,1)) end end
 
 local function triggerFire()
-snapUntil=tick()+.28
+snapUntil=tick()+.35
 if not CFG.AIM or not CFG.FIRE_AIM then return end
 pcall(function()
-local t=findTarget() if not t then burstPos=nil locked=nil return end
+local t=findTarget(true) or findTarget(false)
+if not t then burstPos=nil locked=nil return end
 local pt=lockPart(t) if not pt then burstPos=nil locked=nil return end
-locked=t burstPos=pt.Position end) end
+locked=t burstPos=pt.Position
+setCam(burstPos,1) -- ép thẳng camera, không Lerp chậm
+end) end
 
--- Hook an toàn WeaponFire (không dùng __namecall, đảm bảo đạn vẫn bắn)
-local wf=RS:FindFirstChild("WeaponFire",true)
-if wf and wf:IsA("RemoteEvent") and hookfunction then
+-- Hook bắn an toàn: luôn gọi lại hàm gốc để không mất đạn
+if getrawmetatable and setreadonly and newcclosure then
 pcall(function()
-local old=wf.FireServer
-wf.FireServer=hookfunction(old,function(self,...)
+local mt=getrawmetatable(game)
+local old=mt.__namecall
+setreadonly(mt,false)
+mt.__namecall=newcclosure(function(self,...)
+local m=getnamecallmethod()
+if m=="FireServer" and typeof(self)=="Instance" and self.Name=="WeaponFire" then
 pcall(triggerFire)
-return old(self,...) end) end) end
+end
+return old(self,...) end)
+setreadonly(mt,true)
+end) end
 
 U.InputBegan:Connect(function(i,pr) if pr then return end
-if i.UserInputType==Enum.UserInputType.MouseButton1 then isFireHeld=true triggerFire()
-elseif i.KeyCode==Enum.KeyCode.E then aiming=true end end)
-U.InputEnded:Connect(function(i)
-if i.UserInputType==Enum.UserInputType.MouseButton1 then isFireHeld=false
-elseif i.KeyCode==Enum.KeyCode.E then aiming=false end end)
+if i.UserInputType==Enum.UserInputType.MouseButton1 then triggerFire() end end)
 
+-- Ép camera ở ưu tiên CUỐI CÙNG để đè camera của game
 pcall(function() R:UnbindFromRenderStep("DZ_CAM") end)
-R:BindToRenderStep("DZ_CAM",Enum.RenderPriority.Last.Value,function()
+R:BindToRenderStep("DZ_CAM",Enum.RenderPriority.Last.Value+2,function()
 local cam=W.CurrentCamera local mc=LP.Character
 if not cam or not mc or not alive(mc) then return end
+
 if CFG.AIM and CFG.FIRE_AIM and tick()<snapUntil and burstPos then
-aimAtPos(burstPos,.45) return end
+setCam(burstPos,1)
+return end
 if tick()>=snapUntil then burstPos=nil locked=nil end
-if not CFG.AIM or not aiming then return end
-local t=findTarget() if not t then return end
+
+if not CFG.AIM then return end
+if not (aiming or CFG.AUTO_AIM) then return end
+local t=findTarget(false)
+if not t then return end
 local pt=lockPart(t) if not pt then return end
-local pos=pt.Position+Vector3.new((math.random()-.5)*.08,(math.random()-.5)*.08,(math.random()-.5)*.08)
-aimAtPos(pos,CFG.SMOOTH) end)
+setCam(pt.Position,CFG.AUTO_AIM and 1 or CFG.SMOOTH) end)
 
 -- Speed
 local oldWS=nil
@@ -379,11 +399,12 @@ local d=RS:FindFirstChild(n,true)
 if d and d:IsA("ModuleScript") then pcall(function() local m=require(d) if type(m)=="table" then zeroR(m,{},false) end end) end end end
 task.spawn(function() while true do task.wait(3) if CFG.NO_REC then pcall(applyNoRec) end end end)
 
+-- Bấm 1 lần duy nhất, không dính TouchTap + Click
 local function tap(btn,fn)
 local last=0
-local function fire() if tick()-last<.15 then return end last=tick() pcall(fn) end
-btn.MouseButton1Click:Connect(fire)
-pcall(function() btn.TouchTap:Connect(fire) end) end
+btn.Activated:Connect(function()
+if tick()-last<.2 then return end
+last=tick() pcall(fn) end) end
 
 local function dragOnly(handle,obj)
 local dn,mv=false,false local ds,sp
@@ -409,20 +430,22 @@ main.BackgroundColor3=Color3.fromRGB(20,21,25) main.BorderSizePixel=0 main.Activ
 Instance.new("UICorner",main).CornerRadius=UDim.new(0,12)
 local mSt=Instance.new("UIStroke",main) mSt.Color=Color3.fromRGB(55,58,66) mSt.Thickness=1
 
-local top=Instance.new("Frame",main)
-top.Size=UDim2.new(1,0,0,38) top.BackgroundColor3=Color3.fromRGB(16,17,21)
-top.BorderSizePixel=0 top.Active=true
+local top=Instance.new("Frame",main) top.Size=UDim2.new(1,0,0,38)
+top.BackgroundColor3=Color3.fromRGB(16,17,21) top.BorderSizePixel=0 top.Active=true
 Instance.new("UICorner",top).CornerRadius=UDim.new(0,12)
-local logo=Instance.new("Frame",top)
-logo.Position=UDim2.new(0,12,0,7) logo.Size=UDim2.new(0,24,0,24)
-logo.BackgroundColor3=Color3.fromRGB(160,205,175) logo.BorderSizePixel=0 logo.Active=false
+
+local logo=Instance.new("Frame",top) logo.Position=UDim2.new(0,12,0,7)
+logo.Size=UDim2.new(0,24,0,24) logo.BackgroundColor3=Color3.fromRGB(160,205,175)
+logo.BorderSizePixel=0 logo.Active=false
 Instance.new("UICorner",logo).CornerRadius=UDim.new(0,7)
 local lgt=Instance.new("TextLabel",logo) lgt.Size=UDim2.new(1,0,1,0) lgt.BackgroundTransparency=1
 lgt.Text="K" lgt.TextColor3=Color3.fromRGB(20,22,25) lgt.Font=Enum.Font.GothamBold lgt.TextSize=14
+
 local title=Instance.new("TextLabel",top) title.Position=UDim2.new(0,44,0,5)
 title.Size=UDim2.new(0,200,0,16) title.BackgroundTransparency=1 title.Text="Kaizo Hub"
 title.TextXAlignment=Enum.TextXAlignment.Left title.TextColor3=Color3.fromRGB(240,240,240)
 title.Font=Enum.Font.GothamBold title.TextSize=13
+
 local sub=Instance.new("TextLabel",top) sub.Position=UDim2.new(0,44,0,20)
 sub.Size=UDim2.new(0,240,0,12) sub.BackgroundTransparency=1 sub.Text="DROPZONE · ESP + AIM + SPEED"
 sub.TextXAlignment=Enum.TextXAlignment.Left sub.TextColor3=Color3.fromRGB(120,125,135)
@@ -434,12 +457,14 @@ minB.BackgroundColor3=Color3.fromRGB(36,38,44) minB.BorderSizePixel=0 minB.Text=
 minB.TextColor3=Color3.fromRGB(220,220,220) minB.Font=Enum.Font.GothamBold minB.TextSize=16
 minB.AutoButtonColor=false minB.Active=true
 Instance.new("UICorner",minB).CornerRadius=UDim.new(0,6)
+
 local closeB=Instance.new("TextButton",top) closeB.AnchorPoint=Vector2.new(1,0)
 closeB.Position=UDim2.new(1,-8,0,7) closeB.Size=UDim2.new(0,24,0,24)
 closeB.BackgroundColor3=Color3.fromRGB(70,36,36) closeB.BorderSizePixel=0 closeB.Text="X"
 closeB.TextColor3=Color3.fromRGB(240,210,210) closeB.Font=Enum.Font.GothamBold closeB.TextSize=12
 closeB.AutoButtonColor=false closeB.Active=true
 Instance.new("UICorner",closeB).CornerRadius=UDim.new(0,6)
+
 dragOnly(top,main)
 tap(minB,function() main.Visible=false end)
 tap(closeB,function() main.Visible=false end)
@@ -488,7 +513,7 @@ switchCard(0,130,"Aim Bot",function() return CFG.AIM_BOT end,function(v) CFG.AIM
 switchCard(220,0,"Thanh máu",function() return CFG.HPBAR end,function(v) CFG.HPBAR=v end)
 switchCard(220,26,"Aimbot",function() return CFG.AIM end,function(v) CFG.AIM=v updFov() end)
 switchCard(220,52,"Bắn là ghim",function() return CFG.FIRE_AIM end,function(v) CFG.FIRE_AIM=v end)
-switchCard(220,78,"Chống tường",function() return CFG.WALL end,function(v) CFG.WALL=v end)
+switchCard(220,78,"Tự động ngắm",function() return CFG.AUTO_AIM end,function(v) CFG.AUTO_AIM=v end)
 switchCard(220,104,"Chống giật",function() return CFG.NO_REC end,function(v) CFG.NO_REC=v if v then pcall(applyNoRec) else restoreR() end end)
 switchCard(220,130,"Bỏ bot chạy",function() return CFG.IGNORE_MOVING end,function(v) CFG.IGNORE_MOVING=v end)
 
@@ -555,9 +580,9 @@ bar.InputBegan:Connect(function(i) if i.UserInputType==Enum.UserInputType.MouseB
 U.InputChanged:Connect(function(i) if dragging and (i.UserInputType==Enum.UserInputType.MouseMovement or i.UserInputType==Enum.UserInputType.Touch) then apply(i.Position.X) end end)
 U.InputEnded:Connect(function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then dragging=false end end) end
 
-slider(12,274,210,"Tầm FOV",20,500,CFG.FOV,function(v) return tostring(math.floor(v)) end,function(v) CFG.FOV=math.floor(v) updFov() end)
+slider(12,274,210,"Tầm FOV",50,900,CFG.FOV,function(v) return tostring(math.floor(v)) end,function(v) CFG.FOV=math.floor(v) updFov() end)
 slider(248,274,210,"Tầm ESP",100,1500,CFG.MAXD,function(v) return tostring(math.floor(v)) end,function(v) CFG.MAXD=math.floor(v) end)
-slider(12,314,210,"Độ mượt Aim",0.05,0.50,CFG.SMOOTH,function(v) return string.format("%.2f",v) end,function(v) CFG.SMOOTH=v end)
+slider(12,314,210,"Độ mượt Aim",0.05,1.00,CFG.SMOOTH,function(v) return string.format("%.2f",v) end,function(v) CFG.SMOOTH=v end)
 slider(248,314,210,"Tốc độ chạy",16,150,CFG.SPD_VAL,function(v) return tostring(math.floor(v)) end,function(v) CFG.SPD_VAL=math.floor(v) end)
 
 local kBtn=Instance.new("TextButton",gui) kBtn.Name="K_Toggle"
@@ -576,7 +601,8 @@ local tmTxt=tm~=nil and tostring(tm) or "Chưa vào trận"
 hudText.Text="Người: "..counts.total.." | Địch: "..counts.enemy.." | Bot: "..counts.bot.." | Team: "..tmTxt end end)
 
 U.InputBegan:Connect(function(i,pr) if pr then return end
-if i.KeyCode==Enum.KeyCode.RightShift then main.Visible=not main.Visible end end)
+if i.KeyCode==Enum.KeyCode.RightShift then main.Visible=not main.Visible end
+if i.KeyCode==Enum.KeyCode.E then aiming=true end end)
+U.InputEnded:Connect(function(i) if i.KeyCode==Enum.KeyCode.E then aiming=false end end)
 
-task.spawn(function() task.wait(2) pcall(applyNoRec) end)
-print("[Kaizo Hub v4] Loaded | Target aim OK | Team="..tostring(myTeam()))
+print("[Kaizo Hub v5] Default OFF | Fix ESP + Aim + Menu | Team="..tostring(myTeam()))
