@@ -6,7 +6,8 @@ local CFG={ESP=true,BOT=true,MAXD=1500,
 AIM=false,HEAD=true,FIRE_AIM=true,FOV=150,WALL=true,NO_REC=true}
 
 local aiming=false
-local lastFire=0
+local snapUntil=0
+local locked=nil
 
 local function getTeam(p)
 if not p then return nil end
@@ -23,7 +24,6 @@ if t~=nil then return t end
 return nil end
 
 local function myTeam()return getTeam(LP)end
-
 local function isEnemy(p)
 if not p or p==LP then return false end
 local a,b=myTeam(),getTeam(p)
@@ -32,7 +32,6 @@ return tostring(a)~=tostring(b) end
 
 local function hum(c)return c and c:FindFirstChildOfClass("Humanoid")end
 local function alive(c)local h=hum(c)return h and h.Health>0 end
-
 local function isPlayerChar(ch)
 for _,p in ipairs(P:GetPlayers())do
 if p.Character==ch then return p end end
@@ -41,15 +40,24 @@ return nil end
 local FT=Enum.RaycastFilterType.Exclude
 pcall(function() if not FT then FT=Enum.RaycastFilterType.Blacklist end end)
 
+local function rayClear(from,to,ch)
+local q=RaycastParams.new()
+q.FilterType=FT
+local filt={ch}
+if LP.Character then table.insert(filt,LP.Character)end
+q.FilterDescendantsInstances=filt
+pcall(function() q.RespectCanCollide=true end)
+local r=W:Raycast(from,to-from,q)
+if not r then return true end
+return r.Instance and r.Instance.Transparency>=0.9 end
+
 local function isVis(ch,pt)
 if not pt then return false end
 local cam=W.CurrentCamera
-local q=RaycastParams.new()
-q.FilterType=FT
-q.FilterDescendantsInstances={ch}
-if LP.Character then table.insert(q.FilterDescendantsInstances,LP.Character)end
-pcall(function() q.RespectCanCollide=true end)
-return W:Raycast(cam.CFrame.Position,pt.Position-cam.CFrame.Position,q)==nil end
+if rayClear(cam.CFrame.Position,pt.Position,ch)then return true end
+local lh=LP.Character and LP.Character:FindFirstChild("Head")
+if lh then return rayClear(lh.Position,pt.Position,ch)end
+return false end
 
 local function getPart(ch,wall)
 local names
@@ -81,7 +89,6 @@ ring.Parent=fovGui
 Instance.new("UICorner",ring).CornerRadius=UDim.new(1,0)
 local stk=Instance.new("UIStroke",ring)
 stk.Color=Color3.fromRGB(255,255,255)stk.Thickness=1.5 stk.Transparency=.25
-
 local function updFov()
 ring.Size=UDim2.new(0,CFG.FOV,0,CFG.FOV)
 ring.Visible=CFG.AIM end
@@ -194,9 +201,12 @@ for ch,d in pairs(E)do
 if d.bot and ch.Parent then cc(ch)end end
 return best end
 
+local function lockPart(ch)
+return getPart(ch,CFG.WALL)or getPart(ch,false)end
+
 local function snapTo(ch)
-if not ch then return end
-local pt=getPart(ch,CFG.WALL)
+if not ch or not alive(ch)then return end
+local pt=lockPart(ch)
 if not pt then return end
 local cam=W.CurrentCamera
 cam.CFrame=CFrame.lookAt(cam.CFrame.Position,pt.Position)end
@@ -208,43 +218,42 @@ old=hookmetamethod(game,"__namecall",function(self,...)
 if getnamecallmethod()=="FireServer"and typeof(self)=="Instance"then
 local n=self.Name
 if n=="WeaponFire"or n:find("Fire")then
-lastFire=tick()
+snapUntil=tick()+.12
 if CFG.AIM and CFG.FIRE_AIM then
-snapTo(findTarget())end end end
+if not locked or not alive(locked)then locked=findTarget()end
+if locked then snapTo(locked)end end end end
 return old(self,...)end)
 end)end
 
 local lastT,tStart,tDelay=nil,0,0
-local function updateCam()
-if not CFG.AIM then return end
+pcall(function() R:UnbindFromRenderStep("DZ_CAM")end)
+R:BindToRenderStep("DZ_CAM",Enum.RenderPriority.Last.Value,function()
 local cam=W.CurrentCamera
 local mc=LP.Character
 if not mc or not alive(mc)then return end
 
-local firing=(tick()-lastFire)<.35
-if CFG.FIRE_AIM and firing then
-local t=findTarget()
-if t then snapTo(t)return end end
+local firing=tick()<snapUntil
+if firing then
+if CFG.AIM and CFG.FIRE_AIM then
+if locked and alive(locked)then
+snapTo(locked)
+return end
+locked=nil end
+return end
 
-if not aiming and not CFG.FIRE_AIM then return end
+locked=nil
+if not CFG.AIM or not aiming then return end
 local t=findTarget()
 if not t then lastT=nil return end
 if t~=lastT then lastT=t tStart=tick()tDelay=.06+math.random()*.06 end
 if tick()-tStart<tDelay then return end
-local pt=getPart(t,CFG.WALL)
+local pt=lockPart(t)
 if not pt then return end
-local pos=pt.Position
-if not aiming then
-pos=pos+Vector3.new((math.random()-.5)*.12,(math.random()-.5)*.12,(math.random()-.5)*.12)end
+local pos=pt.Position+Vector3.new((math.random()-.5)*.12,(math.random()-.5)*.12,(math.random()-.5)*.12)
 local want=CFrame.lookAt(cam.CFrame.Position,pos)
-local sm=aiming and .22 or .12
-cam.CFrame=cam.CFrame:Lerp(want,math.clamp(sm*(.85+math.random()*.3),.05,1))end
+local sm=.22*(.85+math.random()*.3)
+cam.CFrame=cam.CFrame:Lerp(want,math.clamp(sm,.05,1))end)
 
-pcall(function() R:UnbindFromRenderStep("DZ_CAM")end)
-R:BindToRenderStep("DZ_CAM",Enum.RenderPriority.Last.Value,updateCam)
-R.RenderStepped:Connect(updateCam)
-
--- No Recoil
 local orig={}
 local function zeroRec(t,seen,force)
 if type(t)~="table"or seen[t]then return end
@@ -257,6 +266,7 @@ if type(v)=="number"and z then st[k]=st[k]or v t[k]=0
 elseif typeof(v)=="Vector2"and z then st[k]=st[k]or v t[k]=Vector2.zero
 elseif typeof(v)=="Vector3"and z then st[k]=st[k]or v t[k]=Vector3.zero
 elseif type(v)=="table"then zeroRec(v,seen,z)end end end
+
 local function restoreRec()
 for t,st in pairs(orig)do for k,v in pairs(st)do pcall(function()t[k]=v end)end end end
 local function applyNoRec()
@@ -268,7 +278,6 @@ pcall(function() local m=require(d)if type(m)=="table"then zeroRec(m,{},false)en
 
 task.spawn(function() while true do task.wait(2) if CFG.NO_REC then applyNoRec()end end end)
 
--- Kéo được
 local function drag(obj,onClick)
 local dn,mv=false,false
 local ds,sp
@@ -293,6 +302,7 @@ m.BackgroundColor3=Color3.fromRGB(28,28,32)m.BackgroundTransparency=.12
 m.BorderSizePixel=0
 Instance.new("UICorner",m).CornerRadius=UDim.new(0,8)
 drag(m)
+
 local t=Instance.new("TextLabel",m)
 t.Size=UDim2.new(1,0,0,26)t.BackgroundTransparency=1 t.Text="Menu"
 t.TextColor3=Color3.fromRGB(220,220,220)t.Font=Enum.Font.GothamMedium t.TextSize=14
@@ -381,4 +391,5 @@ if g then local f=g:FindFirstChild("Main")if f then f.Visible=not f.Visible end 
 U.InputEnded:Connect(function(i)if i.KeyCode==Enum.KeyCode.E then aiming=false end end)
 
 pcall(gui)
-print("[DZ] Loaded OK | TeamId="..tostring(myTeam()))
+task.spawn(function() task.wait(2) applyNoRec() end)
+print("[DZ] FULL Loaded | TeamId="..tostring(myTeam()))
