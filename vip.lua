@@ -7,13 +7,14 @@ local LP=P.LocalPlayer
 
 local CFG={ESP=true,BOT=true,SKEL=true,HEAD_CIRCLE=true,SNAP=false,HPBAR=true,
 AIM=true,FIRE_AIM=true,WALL=true,NO_REC=true,HEAD=true,
+AIM_BOT=false,IGNORE_MOVING=true,
 SPEED=false,SPD_VAL=45,FOV=160,MAXD=1000,SMOOTH=0.25}
 
 local aiming=false
 local isFireHeld=false
-local fireTouch=nil
 local snapUntil=0
 local locked=nil
+local burstPos=nil
 
 local D=Drawing
 local useD=false
@@ -49,19 +50,15 @@ t=p:GetAttribute("Team")
 if t~=nil then return t end
 return nil
 end
-
 local function myTeam() return getTeam(LP) end
-
 local function isEnemy(p)
 if not p or p==LP then return false end
 local a,b=myTeam(),getTeam(p)
 if a==nil or b==nil then return false end
 return tostring(a)~=tostring(b)
 end
-
 local function hum(c) return c and c:FindFirstChildOfClass("Humanoid") end
 local function alive(c) local h=hum(c) return h and h.Health>0 end
-
 local function isPC(ch)
 for _,p in ipairs(P:GetPlayers()) do
 if p.Character==ch then return p end
@@ -187,12 +184,12 @@ o.lt=ch:FindFirstChild("LowerTorso") or ch:FindFirstChild("Torso")
 o.bones=getBones(ch)
 for i=1,4 do
 local l=D.new("Line")
-l.Color=col l.Thickness=2 l.Transparency=0.1
+l.Color=col l.Thickness=2 l.Transparency=.1
 table.insert(o.C,l)
 end
 for i=1,6 do
 local l=D.new("Line")
-l.Color=col l.Thickness=1.5 l.Transparency=0.2
+l.Color=col l.Thickness=1.5 l.Transparency=.2
 table.insert(o.B,l)
 end
 o.hpBg.Color=Color3.fromRGB(0,0,0) o.hpBg.Filled=true o.hpBg.Transparency=.7
@@ -324,7 +321,6 @@ for ch,o in pairs(E) do if not seen[ch] then hide(o) end end
 for ch,o in pairs(E) do if not ch.Parent or not alive(ch) then del(o) E[ch]=nil end end
 end)
 else
--- Fallback Highlight + Billboard
 local function mk(ch,col,isBot)
 local h=Instance.new("Highlight",ch)
 h.Name=isBot and "BEH" or "EH"
@@ -390,6 +386,24 @@ end
 counts.enemy=en counts.bot=bc counts.total=tot
 end)
 end
+-- Lọc bot: mặc định không aim bot; nếu bật Aim Bot thì bỏ qua Runner/đang chạy
+local function botAllowed(b)
+if not CFG.AIM_BOT then return false end
+if CFG.IGNORE_MOVING then
+local nm=b.Name:lower()
+if nm:find("runner") or nm:find("target") then
+-- Target đứng yên vẫn cho phép, Runner chạy thì bỏ qua
+if nm:find("runner") then return false end
+end
+local rt=b:FindFirstChild("HumanoidRootPart")
+if rt then
+local v=rt.AssemblyLinearVelocity
+if v and v.Magnitude>2 then return false end
+end
+end
+return true
+end
+
 local function findTarget()
 local cam=W.CurrentCamera
 if not cam then return nil end
@@ -409,8 +423,10 @@ end
 for _,p in ipairs(P:GetPlayers()) do
 if p~=LP and isEnemy(p) and p.Character then cc(p.Character) end
 end
-if CFG.BOT then
-for _,b in ipairs(bots) do if b.Parent then cc(b) end end
+if CFG.AIM_BOT then
+for _,b in ipairs(bots) do
+if b.Parent and botAllowed(b) then cc(b) end
+end
 end
 return best
 end
@@ -419,58 +435,45 @@ local function lockPart(ch)
 return getPart(ch,CFG.WALL) or getPart(ch,false)
 end
 
-local function snapTo(ch,tight)
-if not ch or not alive(ch) then return end
-local pt=lockPart(ch)
-if not pt then return end
+local function aimAtPos(pos,alpha)
+if not pos then return end
 local cam=W.CurrentCamera
 if not cam then return end
-local want=CFrame.lookAt(cam.CFrame.Position,pt.Position)
-if tight then
-cam.CFrame=cam.CFrame:Lerp(want,0.85)
-else
-cam.CFrame=cam.CFrame:Lerp(want,CFG.SMOOTH)
-end
+local want=CFrame.lookAt(cam.CFrame.Position,pos)
+cam.CFrame=cam.CFrame:Lerp(want,math.clamp(alpha or CFG.SMOOTH,0.05,1))
 end
 
+-- Chụp cố định vị trí khi bấm ghim
 local function triggerFire()
-snapUntil=tick()+.35
-if CFG.AIM and CFG.FIRE_AIM then
+snapUntil=tick()+.25
+if not CFG.AIM or not CFG.FIRE_AIM then return end
 pcall(function()
-if not locked or not alive(locked) then locked=findTarget() end
-if locked then snapTo(locked,true) end
+local t=findTarget()
+if not t then burstPos=nil locked=nil return end
+local pt=lockPart(t)
+if not pt then burstPos=nil locked=nil return end
+locked=t
+burstPos=pt.Position -- cố định điểm ngắm, không bám theo bot/người di chuyển
 end)
 end
-end
 
--- Bắt bắn KHÔNG hook Remote (để đạn bắn ra bình thường)
+-- PC: chuột trái để ghim (bỏ hoàn toàn vùng chạm mobile)
 U.InputBegan:Connect(function(i,pr)
 if pr then return end
 if i.UserInputType==Enum.UserInputType.MouseButton1 then
 isFireHeld=true
 triggerFire()
-elseif i.UserInputType==Enum.UserInputType.Touch then
-local vp=W.CurrentCamera and W.CurrentCamera.ViewportSize or Vector2.new(800,400)
-local pos=i.Position
-if pos.X>vp.X*0.6 and pos.Y>vp.Y*0.35 then
-isFireHeld=true
-fireTouch=i
-triggerFire()
+elseif i.KeyCode==Enum.KeyCode.E then
+aiming=true
 end
-end
-if i.KeyCode==Enum.KeyCode.E then aiming=true end
 end)
 
 U.InputEnded:Connect(function(i)
 if i.UserInputType==Enum.UserInputType.MouseButton1 then
 isFireHeld=false
-elseif i.UserInputType==Enum.UserInputType.Touch then
-if fireTouch==i then
-isFireHeld=false
-fireTouch=nil
+elseif i.KeyCode==Enum.KeyCode.E then
+aiming=false
 end
-end
-if i.KeyCode==Enum.KeyCode.E then aiming=false end
 end)
 
 local lastT,tStart,tDelay=nil,0,0
@@ -480,22 +483,26 @@ local cam=W.CurrentCamera
 local mc=LP.Character
 if not cam or not mc or not alive(mc) then return end
 
-local firing=isFireHeld or tick()<snapUntil
-if CFG.AIM and firing then
-if not locked or not alive(locked) then locked=findTarget() end
-if locked and alive(locked) then
-snapTo(locked,true)
+-- Đang trong cửa sổ ghim bắn: giữ camera tại vị trí đã chụp, KHÔNG kéo theo mục tiêu
+if CFG.AIM and CFG.FIRE_AIM and tick()<snapUntil and burstPos then
+aimAtPos(burstPos,0.45)
 return
 end
+
+if tick()>=snapUntil then
+burstPos=nil
+locked=nil
 end
 
-if not firing then locked=nil end
 if not CFG.AIM or not aiming then return end
 local t=findTarget()
 if not t then lastT=nil return end
 if t~=lastT then lastT=t tStart=tick() tDelay=.06+math.random()*.06 end
 if tick()-tStart<tDelay then return end
-snapTo(t,false)
+local pt=lockPart(t)
+if not pt then return end
+local pos=pt.Position+Vector3.new((math.random()-.5)*.1,(math.random()-.5)*.1,(math.random()-.5)*.1)
+aimAtPos(pos,CFG.SMOOTH*(.85+math.random()*.3))
 end)
 
 -- Speed
@@ -585,7 +592,7 @@ if dn and (i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==
 end)
 end
 
--- GUI Kaizo Hub
+-- ================= KAIZO HUB GUI =================
 local gui=Instance.new("ScreenGui")
 gui.Name="KAIZO_GUI" gui.ResetOnSpawn=false
 gui.IgnoreGuiInset=true gui.DisplayOrder=20
@@ -596,7 +603,7 @@ local main=Instance.new("Frame",gui)
 main.Name="Main"
 main.AnchorPoint=Vector2.new(.5,.5)
 main.Position=UDim2.fromScale(.5,.5)
-main.Size=UDim2.new(0,470,0,330)
+main.Size=UDim2.new(0,480,0,368)
 main.BackgroundColor3=Color3.fromRGB(20,21,25)
 main.BorderSizePixel=0
 main.Active=false
@@ -687,7 +694,7 @@ hudText.Text="Người: 0 | Địch: 0 | Bot: 0"
 
 local grid=Instance.new("Frame",main)
 grid.Position=UDim2.new(0,12,0,76)
-grid.Size=UDim2.new(1,-24,0,132)
+grid.Size=UDim2.new(1,-24,0,160)
 grid.BackgroundTransparency=1
 
 local function switchCard(x,y,txt,get,set)
@@ -745,6 +752,7 @@ switchCard(0,26,"ESP Bot",function() return CFG.BOT end,function(v) CFG.BOT=v en
 switchCard(0,52,"Khung xương",function() return CFG.SKEL end,function(v) CFG.SKEL=v end)
 switchCard(0,78,"Vòng đầu",function() return CFG.HEAD_CIRCLE end,function(v) CFG.HEAD_CIRCLE=v end)
 switchCard(0,104,"Đường chỉ",function() return CFG.SNAP end,function(v) CFG.SNAP=v end)
+switchCard(0,130,"Aim Bot",function() return CFG.AIM_BOT end,function(v) CFG.AIM_BOT=v end)
 
 switchCard(220,0,"Thanh máu",function() return CFG.HPBAR end,function(v) CFG.HPBAR=v end)
 switchCard(220,26,"Aimbot",function() return CFG.AIM end,function(v) CFG.AIM=v updFov() end)
@@ -754,14 +762,15 @@ switchCard(220,104,"Chống giật",function() return CFG.NO_REC end,function(v)
 CFG.NO_REC=v
 if v then pcall(applyNoRec) else restoreR() end
 end)
+switchCard(220,130,"Bỏ bot chạy",function() return CFG.IGNORE_MOVING end,function(v) CFG.IGNORE_MOVING=v end)
 
 local extra=Instance.new("Frame",main)
-extra.Position=UDim2.new(0,12,0,212)
+extra.Position=UDim2.new(0,12,0,242)
 extra.Size=UDim2.new(1,-24,0,24)
 extra.BackgroundTransparency=1
 
 local aimHead=Instance.new("TextButton",extra)
-aimHead.Size=UDim2.new(0,110,0,22)
+aimHead.Size=UDim2.new(0,90,0,22)
 aimHead.Position=UDim2.new(0,0,0,0)
 aimHead.BackgroundColor3=Color3.fromRGB(42,48,58)
 aimHead.BorderSizePixel=0
@@ -777,13 +786,13 @@ aimHead.Text="Mục tiêu: "..(CFG.HEAD and "Đầu" or "Thân")
 end)
 
 local holdAim=Instance.new("TextButton",extra)
-holdAim.Size=UDim2.new(0,114,0,22)
-holdAim.Position=UDim2.new(0,114,0,0)
+holdAim.Size=UDim2.new(0,90,0,22)
+holdAim.Position=UDim2.new(0,96,0,0)
 holdAim.BackgroundColor3=Color3.fromRGB(44,62,88)
 holdAim.BorderSizePixel=0
 holdAim.Text="GIỮ ĐỂ NGẮM"
 holdAim.TextColor3=Color3.fromRGB(225,235,245)
-holdAim.Font=Enum.Font.GothamBold holdAim.TextSize=10
+holdAim.Font=Enum.Font.GothamBold holdAim.TextSize=9
 holdAim.AutoButtonColor=false
 holdAim.Active=true
 Instance.new("UICorner",holdAim).CornerRadius=UDim.new(0,6)
@@ -794,15 +803,28 @@ holdAim.InputEnded:Connect(function(i)
 if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then aiming=false end
 end)
 
+local snapBtn=Instance.new("TextButton",extra)
+snapBtn.Size=UDim2.new(0,90,0,22)
+snapBtn.Position=UDim2.new(0,192,0,0)
+snapBtn.BackgroundColor3=Color3.fromRGB(64,54,42)
+snapBtn.BorderSizePixel=0
+snapBtn.Text="GHIM 1 PHÁT"
+snapBtn.TextColor3=Color3.fromRGB(240,225,200)
+snapBtn.Font=Enum.Font.GothamBold snapBtn.TextSize=9
+snapBtn.AutoButtonColor=false
+snapBtn.Active=true
+Instance.new("UICorner",snapBtn).CornerRadius=UDim.new(0,6)
+tap(snapBtn,function() triggerFire() end)
+
 local spdBtn=Instance.new("TextButton",extra)
 spdBtn.AnchorPoint=Vector2.new(1,0)
-spdBtn.Size=UDim2.new(0,102,0,22)
+spdBtn.Size=UDim2.new(0,100,0,22)
 spdBtn.Position=UDim2.new(1,0,0,0)
 spdBtn.BackgroundColor3=Color3.fromRGB(38,42,48)
 spdBtn.BorderSizePixel=0
 spdBtn.Text="Tốc độ: Tắt"
 spdBtn.TextColor3=Color3.fromRGB(220,225,235)
-spdBtn.Font=Enum.Font.GothamMedium spdBtn.TextSize=10
+spdBtn.Font=Enum.Font.GothamMedium spdBtn.TextSize=9
 spdBtn.AutoButtonColor=false
 spdBtn.Active=true
 Instance.new("UICorner",spdBtn).CornerRadius=UDim.new(0,6)
@@ -883,16 +905,16 @@ if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.Use
 end)
 end
 
-slider(12,244,210,"Tầm FOV",20,500,CFG.FOV,function(v) return tostring(math.floor(v)) end,function(v)
+slider(12,274,210,"Tầm FOV",20,500,CFG.FOV,function(v) return tostring(math.floor(v)) end,function(v)
 CFG.FOV=math.floor(v) updFov()
 end)
-slider(248,244,210,"Tầm ESP",100,1500,CFG.MAXD,function(v) return tostring(math.floor(v)) end,function(v)
+slider(248,274,210,"Tầm ESP",100,1500,CFG.MAXD,function(v) return tostring(math.floor(v)) end,function(v)
 CFG.MAXD=math.floor(v)
 end)
-slider(12,282,210,"Độ mượt Aim",0.05,0.50,CFG.SMOOTH,function(v) return string.format("%.2f",v) end,function(v)
+slider(12,314,210,"Độ mượt Aim",0.05,0.50,CFG.SMOOTH,function(v) return string.format("%.2f",v) end,function(v)
 CFG.SMOOTH=v
 end)
-slider(248,282,210,"Tốc độ chạy",16,150,CFG.SPD_VAL,function(v) return tostring(math.floor(v)) end,function(v)
+slider(248,314,210,"Tốc độ chạy",16,150,CFG.SPD_VAL,function(v) return tostring(math.floor(v)) end,function(v)
 CFG.SPD_VAL=math.floor(v)
 end)
 
@@ -933,4 +955,4 @@ task.spawn(function()
 task.wait(2)
 pcall(applyNoRec)
 end)
-print("[Kaizo Hub v2] Loaded OK | Không hook Remote | Drawing="..tostring(useD).." | Team="..tostring(myTeam()))
+print("[Kaizo Hub v3] Đã fix camera không bị kéo | Không hook Remote | Team="..tostring(myTeam()))
