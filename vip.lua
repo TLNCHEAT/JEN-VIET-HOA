@@ -6,16 +6,14 @@ local CFG={
 ESP=true,ESP_P=true,ESP_B=false,MAXD=1500,TEAM=true,
 C_ENE=Color3.fromRGB(255,60,60),C_ALLY=Color3.fromRGB(60,255,60),C_BOT=Color3.fromRGB(255,180,0),
 AIM=false,AIM_KEY=Enum.KeyCode.E,AIM_FOV=150,AIM_SM=0.15,AIM_VIS=false,AIM_TEAM=true,
-MY_TEAM=nil, -- nil = tự động, 1 = Đội A, 2 = Đội B
-}
+MY_TEAM=nil}
 
 local function getTeam(plr)
 if not plr then return nil end
 local c=plr.Character
 if c then
 local t=c:GetAttribute("TeamId")if t==nil then t=c:GetAttribute("Team")end
-if t~=nil then return t end
-end
+if t~=nil then return t end end
 local t=plr:GetAttribute("TeamId")if t==nil then t=plr:GetAttribute("Team")end
 if t~=nil then return t end
 if plr.Team then return plr.Team.TeamId end
@@ -45,6 +43,7 @@ return W:Raycast(C.CFrame.Position,pt.Position-C.CFrame.Position,q)==nil end
 
 for _,d in ipairs(W:GetDescendants())do
 if d.Name=="EH"or d.Name=="EB"then d:Destroy()end end
+local og=LP.PlayerGui:FindFirstChild("AG")if og then og:Destroy()end
 
 local E={}
 local function mk(c,col)
@@ -96,6 +95,7 @@ for _,o in ipairs(W:GetDescendants())do
 if o:IsA("Model")and not pc[o]then
 local h=o:FindFirstChildOfClass("Humanoid")
 if h and h.Health>0 and not E[o]then E[o]=mk(o,CFG.C_BOT)end end end end end end)
+
 local aiming=false
 
 local function find()
@@ -179,18 +179,22 @@ ab.MouseButton1Up:Connect(function()aiming=false end)
 ab.MouseLeave:Connect(function()aiming=false end)
 
 local hb=Instance.new("TextButton",m)hb.Size=UDim2.new(.9,0,0,22)
-hb.Position=UDim2.new(.05,0,0,190)hb.Text="Hide"
-hb.BackgroundColor3=Color3.fromRGB(80,40,40)hb.TextColor3=Color3.new(1,1,1)
-hb.Font=Enum.Font.Gotham hb.TextSize=11
+hb.Position=UDim2.new(.05,0,0,190)hb.Text="X"
+hb.BackgroundColor3=Color3.fromRGB(180,40,40)hb.TextColor3=Color3.new(1,1,1)
+hb.Font=Enum.Font.GothamBold hb.TextSize=13
 Instance.new("UICorner",hb).CornerRadius=UDim.new(0,4)
 hb.MouseButton1Click:Connect(function()m.Visible=false end)
 
-local mb=Instance.new("TextButton",g)mb.Size=UDim2.new(0,40,0,40)
-mb.Position=UDim2.new(.9,0,.4,0)mb.Text="M"
-mb.BackgroundColor3=Color3.fromRGB(0,130,90)mb.TextColor3=Color3.new(1,1,1)
-mb.Font=Enum.Font.GothamBold mb.TextSize=18
-Instance.new("UICorner",mb).CornerRadius=UDim.new(0,20)
-mb.MouseButton1Click:Connect(function()m.Visible=not m.Visible end)
+local kb=Instance.new("TextButton",g)kb.Name="OpenK"
+kb.Size=UDim2.new(0,42,0,42)
+kb.Position=UDim2.new(1,-55,.45,0)
+kb.Text="K"
+kb.BackgroundColor3=Color3.fromRGB(0,140,95)
+kb.TextColor3=Color3.new(1,1,1)
+kb.Font=Enum.Font.GothamBold kb.TextSize=20
+kb.Active=true kb.Draggable=true
+Instance.new("UICorner",kb).CornerRadius=UDim.new(0,21)
+kb.MouseButton1Click:Connect(function()m.Visible=not m.Visible end)
 end
 pcall(gui)
 print("[AG] Loaded | MyTeamId="..tostring(myTeamId()))
