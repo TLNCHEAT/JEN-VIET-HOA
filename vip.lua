@@ -130,18 +130,39 @@ end
 local function GetRoot(ch)
 	return ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("LowerTorso") or ch:FindFirstChild("Torso") or ch:FindFirstChildWhichIsA("BasePart")
 end
+local function getBounds3D(ch)
+	local r, h = GetRoot(ch), GetHead(ch)
+	if not r and not h then return nil end
+	local pos = r and r.Position or h.Position
+	local cf = r and r.CFrame or CFrame.new(pos)
+	local minY, maxY, found = math.huge, -math.huge, false
+	for _, d in ipairs(ch:GetDescendants()) do
+		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+			local half = d.Size * 0.5
+			local y0, y1 = d.Position.Y - half.Y, d.Position.Y + half.Y
+			if y0 < minY then minY = y0 end
+			if y1 > maxY then maxY = y1 end
+			found = true
+		end
+	end
+	if not found then
+		minY, maxY = pos.Y - 3.0, pos.Y + 2.6
+	elseif h then
+		maxY = math.max(maxY, h.Position.Y + h.Size.Y * 0.55)
+	end
+	return Vector3.new(cf.Position.X, maxY + 0.15, cf.Position.Z), Vector3.new(cf.Position.X, minY - 0.1, cf.Position.Z)
+end
 local function Box(ch)
-	local h, r = GetHead(ch), GetRoot(ch)
-	if not h or not r then return nil end
-	local cf = r.CFrame
-	local t, ton = TS(cf.Position + Vector3.new(0, 2.8, 0))
-	local b, bon = TS(cf.Position - Vector3.new(0, 3.1, 0))
+	local topW, botW = getBounds3D(ch)
+	if not topW or not botW then return nil end
+	local t, ton = TS(topW)
+	local b, bon = TS(botW)
 	if not ton and not bon then return nil end
-	local hh = math.abs(b.Y - t.Y)
-	if hh < 8 then return nil end
+	local topY, botY = math.min(t.Y, b.Y), math.max(t.Y, b.Y)
+	local hh = botY - topY
+	if hh < 8 or hh > 2500 then return nil end
 	local cx = (t.X + b.X) * 0.5
-	local topY = math.min(t.Y, b.Y)
-	local w = math.clamp(hh * 0.52, 14, 420)
+	local w = math.clamp(hh * 0.52, 12, 460)
 	return cx - w * 0.5, topY, w, hh
 end
 local function HPCol(p)
@@ -192,8 +213,8 @@ end
 local function upd(ch, o, col, isBot, cam, mp)
 	if not D or not o or not o.b or not alive(ch) then hide(o) return end
 	local r, h = GetRoot(ch), GetHead(ch) if not r or not h then hide(o) return end
-	local d = (r.Position - mp).Magnitude if d > CFG.MAXD then hide(o) return end
-	local vp = cam.ViewportSize local hs, hon = TS(h.Position) local m = 40
+	local distStuds = (r.Position - mp).Magnitude if distStuds > CFG.MAXD then hide(o) return end
+	local vp = cam.ViewportSize local anchorPos = h.Position local hs, hon = TS(anchorPos) local m = 36
 	local inside = hon and hs.X > m and hs.X < vp.X - m and hs.Y > m and hs.Y < vp.Y - m
 	if not inside then
 		for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht"}) do if o[k] then o[k].Visible = false end end
@@ -203,7 +224,7 @@ local function upd(ch, o, col, isBot, cam, mp)
 			if not o.tl then o.tl = DN("Line", {Visible = false, Thickness = 3}) end
 			if not o.ad then o.ad = DN("Text", {Visible = false, Size = 12, Center = true, Outline = true, OutlineColor = Color3.new()}) end
 			if not o.ar then o.ar = useTri and DN("Triangle", {Visible = false, Filled = true}) or DN("Line", {Visible = false, Thickness = 3}) end
-			local pos, dir = calcArrow(cam, h.Position, vp) local per = Vector2.new(-dir.Y, dir.X)
+			local pos, dir = calcArrow(cam, anchorPos, vp) local per = Vector2.new(-dir.Y, dir.X)
 			if o.tl then o.tl.Color = col o.tl.From = pos - dir * 18 o.tl.To = pos o.tl.Visible = true end
 			if o.ar then
 				o.ar.Color = col
@@ -211,7 +232,7 @@ local function upd(ch, o, col, isBot, cam, mp)
 				else o.ar.From = pos - dir * 4 o.ar.To = pos + dir * 10 end
 				o.ar.Visible = true
 			end
-			if o.ad then o.ad.Color = col o.ad.Position = pos + Vector2.new(0, 14) o.ad.Text = math.floor(d / 3.14) .. "m" o.ad.Visible = true end
+			if o.ad then o.ad.Color = col o.ad.Position = pos + Vector2.new(0, 14) o.ad.Text = math.floor(distStuds / 3.14) .. "m" o.ad.Visible = true end
 		else
 			for _, k in ipairs({"tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
 		end
@@ -227,10 +248,11 @@ local function upd(ch, o, col, isBot, cam, mp)
 		local bw, bx = 4, x - 7 local fh = math.max(1, math.floor(hh * p))
 		o.hbg.Position = Vector2.new(bx, y) o.hbg.Size = Vector2.new(bw, hh) o.hbg.Visible = true
 		o.hf.Position = Vector2.new(bx, y + (hh - fh)) o.hf.Size = Vector2.new(bw, fh) o.hf.Color = HPCol(p) o.hf.Visible = true
-		o.ht.Text = math.floor(cur) .. "hp" o.ht.Position = Vector2.new(bx + bw / 2, y - 14) o.ht.Visible = true
+		o.ht.Text = math.floor(cur) .. "hp" o.ht.Position = Vector2.new(bx + bw * 0.5, math.max(6, y - 14)) o.ht.Visible = true
 	else o.hbg.Visible = false o.hf.Visible = false o.ht.Visible = false end
-	o.n.Text = (isBot and "[BOT] " or "") .. ch.Name o.n.Color = col o.n.Position = Vector2.new(x + w / 2, y - 15) o.n.Visible = true
-	o.d.Text = "[" .. math.floor(d / 3.14) .. "m]" o.d.Position = Vector2.new(x + w / 2, y + hh + 2) o.d.Visible = true
+	local cx = x + w * 0.5
+	o.n.Text = (isBot and "[BOT] " or "") .. ch.Name o.n.Color = col o.n.Position = Vector2.new(cx, math.max(6, y - 16)) o.n.Visible = true
+	o.d.Text = "[" .. math.floor(distStuds / 3.14) .. "m]" o.d.Position = Vector2.new(cx, math.min(vp.Y - 14, y + hh + 2)) o.d.Visible = true
 	if CFG.SKEL then
 		if not o.sk then o.sk = {} for i = 1, 6 do o.sk[i] = DN("Line", {Visible = false, Thickness = 1.5, Transparency = .15}) end end
 		local bn, hd = {}, ch:FindFirstChild("Head")
@@ -258,7 +280,7 @@ local function upd(ch, o, col, isBot, cam, mp)
 	elseif o.hc then o.hc.Visible = false end
 	if CFG.SNAP then
 		if not o.sn then o.sn = DN("Line", {Visible = false, Thickness = 1}) end
-		o.sn.Color = col o.sn.From = Vector2.new(vp.X / 2, vp.Y) o.sn.To = Vector2.new(x + w / 2, y + hh) o.sn.Visible = true
+		o.sn.Color = col o.sn.From = Vector2.new(vp.X * 0.5, vp.Y) o.sn.To = Vector2.new(cx, y + hh) o.sn.Visible = true
 	elseif o.sn then o.sn.Visible = false end
 end
 
@@ -268,10 +290,10 @@ R:BindToRenderStep("DZ_ESP", Enum.RenderPriority.Last.Value + 3, function()
 	local cam = W.CurrentCamera if not cam then return end
 	local mc = LP.Character local mr = mc and GetRoot(mc) local mp = mr and mr.Position or cam.CFrame.Position
 	for ch, o in pairs(E) do if not ch.Parent or not alive(ch) then del(o) E[ch] = nil end end
-	if not CFG.ESP or myTeam() == nil then for _, o in pairs(E) do hide(o) end return end
-	local seen = {}
+	if not CFG.ESP then for _, o in pairs(E) do hide(o) end return end
+	local mt, seen = myTeam(), {}
 	for _, p in ipairs(P:GetPlayers()) do
-		if p ~= LP and p.Character and alive(p.Character) and isEnemy(p) then
+		if p ~= LP and p.Character and alive(p.Character) and (mt == nil or isEnemy(p)) then
 			local ch = p.Character seen[ch] = true
 			if not E[ch] then E[ch] = mk(ch, Color3.fromRGB(255, 60, 60), false) end
 			upd(ch, E[ch], Color3.fromRGB(255, 60, 60), false, cam, mp)
@@ -313,15 +335,20 @@ local function validLock()
 	end
 	return true
 end
+local function isFiniteVec3(v)
+	return typeof(v) == "Vector3" and v.X == v.X and v.Y == v.Y and v.Z == v.Z
+		and math.abs(v.X) < 1e6 and math.abs(v.Y) < 1e6 and math.abs(v.Z) < 1e6
+end
 local function aimPoint(ch)
-	local bp = BODY[CFG.BI]
-	if bp then
-		for _, n in ipairs(bp) do
-			local part = ch:FindFirstChild(n)
-			if part and part:IsA("BasePart") then return part end
-		end
-	end
-	return GetHead(ch) or GetRoot(ch)
+	if not ch then return nil end
+	local root = GetRoot(ch)
+	local head = ch:FindFirstChild("Head")
+	local torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso")
+	local idx = CFG.BI or 1
+	local pt = idx == 1 and (head or torso or root) or idx == 2 and (torso or root or head) or (root or torso or head)
+	if not pt or not pt:IsA("BasePart") then return nil end
+	if root and root:IsA("BasePart") and math.abs(pt.Position.Y - root.Position.Y) > 6 then return root end
+	return pt
 end
 local function findT()
 	local cam = W.CurrentCamera if not cam then return nil end
@@ -343,21 +370,34 @@ local function findT()
 	end
 	return best
 end
+local lastAimLook = nil
 local function setCam(pos, al)
-	local cam = W.CurrentCamera if not pos or not cam then return end
+	local cam = W.CurrentCamera
+	if not cam or not isFiniteVec3(pos) then return end
 	local origin = cam.CFrame.Position
-	local want = CFrame.lookAt(origin, pos)
-	local strength = touchingCam and math.min(al * 0.25, 0.12) or math.clamp(al, 0.05, 0.65)
-	cam.CFrame = cam.CFrame:Lerp(want, strength)
+	if not isFiniteVec3(origin) then return end
+	local dist = (pos - origin).Magnitude
+	if dist < 2 or dist > CFG.MAXD then return end
+	local dir = (pos - origin).Unit
+	local pitch = math.asin(math.clamp(dir.Y, -0.82, 0.82))
+	local flat = Vector3.new(dir.X, 0, dir.Z)
+	if flat.Magnitude < 1e-4 then return end
+	local clampedDir = (flat.Unit * math.cos(pitch) + Vector3.new(0, math.sin(pitch), 0)).Unit
+	local want = CFrame.lookAt(origin, origin + clampedDir)
+	local curCf = cam.CFrame
+	local base = (lastAimLook and curCf.LookVector:Dot(lastAimLook.LookVector) > 0.2) and curCf or CFrame.lookAt(origin, origin + curCf.LookVector)
+	local alpha = touchingCam and math.min(al * 0.2, 0.1) or math.clamp(al, 0.05, 0.45)
+	cam.CFrame = CFrame.lookAt(origin, origin + base:Lerp(want, alpha).LookVector)
+	lastAimLook = cam.CFrame
 end
 pcall(function() R:UnbindFromRenderStep("DZ_CAM") end)
 R:BindToRenderStep("DZ_CAM", Enum.RenderPriority.Camera.Value + 2, function()
 	local cam, mc = W.CurrentCamera, LP.Character
-	if not cam or not mc or not alive(mc) then return end
-	if not CFG.AIM then targetLock = nil return end
+	if not cam or not mc or not alive(mc) then lastAimLook = nil return end
+	if not CFG.AIM then targetLock = nil lastAimLook = nil return end
 	if not validLock() then targetLock = findT() lockTime = tick() end
 	local pt = targetLock and aimPoint(targetLock)
-	if pt then setCam(pt.Position, CFG.SM) end
+	if pt then setCam(pt.Position, CFG.SM) else lastAimLook = nil end
 end)
 
 getgenv().KAIZO_P1 = {CFG = CFG, BODY = BODY, NAMES = NAMES, pg = pg, P = P, U = U, RS = RS, myTeam = myTeam, isEnemy = isEnemy, alive = alive, scanBots = scanBots, bots = function() return bots end, updFov = updFov, setLock = function(v) targetLock = v end}
@@ -611,4 +651,4 @@ U.InputBegan:Connect(function(i, pr)
 end)
 
 task.spawn(function() task.wait(2) if CFG.NR then pcall(applyNoRec) end end)
-print("[Kaizo Hub v9 - Full Fixed] Team=" .. tostring(K.myTeam()))
+print("[Kaizo Hub v9 - Full Patch] Team=" .. tostring(K.myTeam()))
