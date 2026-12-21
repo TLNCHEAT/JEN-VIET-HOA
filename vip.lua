@@ -35,7 +35,6 @@ local function alive(c) local h = hum(c) return h and h.Health > 0 end
 local function playerOf(ch) for _, p in ipairs(P:GetPlayers()) do if p.Character == ch then return p end end end
 
 local FT = Enum.RaycastFilterType.Exclude
-pcall(function() if not FT then FT = Enum.RaycastFilterType.Blacklist end end)
 local function rayC(f, t, ch)
 	local q = RaycastParams.new() q.FilterType = FT
 	local fi = {ch} if LP.Character then table.insert(fi, LP.Character) end
@@ -49,16 +48,6 @@ local function isVis(ch, pt)
 	if rayC(cam.CFrame.Position, pt.Position, ch) then return true end
 	local lh = LP.Character and LP.Character:FindFirstChild("Head")
 	return lh and rayC(lh.Position, pt.Position, ch) or false
-end
-local function partBy(ch, names)
-	for _, n in ipairs(names) do
-		local p = ch:FindFirstChild(n)
-		if p and p:IsA("BasePart") and isVis(ch, p) then return p end
-	end
-end
-local function getPart(ch)
-	local bp = BODY[CFG.BI] if bp then local p = partBy(ch, bp) if p then return p end end
-	for _, bp2 in ipairs(BODY) do local p = partBy(ch, bp2) if p then return p end end
 end
 
 local pg = LP:WaitForChild("PlayerGui")
@@ -89,7 +78,12 @@ local function scanBots()
 	bots = l
 end
 scanBots()
-task.spawn(function() while true do task.wait(5) if CFG.ESP and CFG.BOT then pcall(scanBots) end end end)
+task.spawn(function()
+	while true do
+		task.wait(5)
+		if (CFG.ESP and CFG.BOT) or CFG.AIM then pcall(scanBots) end
+	end
+end)
 
 local function strip(ch)
 	for _, x in ipairs(ch:GetDescendants()) do
@@ -182,6 +176,7 @@ local function mk(ch, col, isBot)
 	return o
 end
 local function hide(o)
+	if not o then return end
 	for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht"}) do if o[k] then o[k].Visible = false end end
 	if o.sk then for _, l in ipairs(o.sk) do l.Visible = false end end
 	for _, k in ipairs({"hc", "sn", "tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
@@ -300,6 +295,28 @@ end)
 U.TouchEnded:Connect(function() touchingCam = false end)
 
 local function botAllowed(b) return GetRoot(b) ~= nil end
+local function isFiniteVec3(v)
+	return typeof(v) == "Vector3" and v.X == v.X and v.Y == v.Y and v.Z == v.Z
+		and math.abs(v.X) < 1e6 and math.abs(v.Y) < 1e6 and math.abs(v.Z) < 1e6
+end
+local function aimPoint(ch)
+	if not ch then return nil end
+	local root = GetRoot(ch)
+	local head = ch:FindFirstChild("Head")
+	local torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso")
+	local idx = CFG.BI or 1
+	local pt
+	if idx == 1 then
+		pt = head or torso or root
+	elseif idx == 2 then
+		pt = torso or root or head
+	else
+		pt = root or torso or head
+	end
+	if not pt or not pt:IsA("BasePart") then return nil end
+	if root and root:IsA("BasePart") and math.abs(pt.Position.Y - root.Position.Y) > 6 then return root end
+	return pt
+end
 local function validLock()
 	if not targetLock or not targetLock.Parent or not alive(targetLock) then targetLock = nil return false end
 	local pl = playerOf(targetLock)
@@ -313,21 +330,9 @@ local function validLock()
 		local mr, tr = GetRoot(mc), GetRoot(targetLock)
 		if mr and tr and (tr.Position - mr.Position).Magnitude > CFG.MAXD then targetLock = nil return false end
 	end
+	local pt = aimPoint(targetLock)
+	if not pt or not isVis(targetLock, pt) then targetLock = nil return false end
 	return true
-end
-local function isFiniteVec3(v)
-	return typeof(v) == "Vector3" and v.X == v.X and v.Y == v.Y and v.Z == v.Z
-		and math.abs(v.X) < 1e6 and math.abs(v.Y) < 1e6 and math.abs(v.Z) < 1e6
-end
-local function aimPoint(ch)
-	if not ch then return nil end
-	local root, head = GetRoot(ch), ch:FindFirstChild("Head")
-	local torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso")
-	local idx = CFG.BI or 1
-	local pt = idx == 1 and (head or torso or root) or idx == 2 and (torso or root or head) or (root or torso or head)
-	if not pt or not pt:IsA("BasePart") then return nil end
-	if root and root:IsA("BasePart") and math.abs(pt.Position.Y - root.Position.Y) > 6 then return root end
-	return pt
 end
 local function findT()
 	local cam = W.CurrentCamera if not cam then return nil end
@@ -339,7 +344,9 @@ local function findT()
 		local pt = aimPoint(ch) if not pt then return end
 		local v, on = cam:WorldToViewportPoint(pt.Position) if not on or v.Z <= 0 then return end
 		local dd = (Vector2.new(v.X, v.Y) - sc).Magnitude
-		if dd <= rad and (not bd or dd < bd) then best, bd = ch, dd end
+		if dd > rad or (bd and dd >= bd) then return end
+		if not isVis(ch, pt) then return end
+		best, bd = ch, dd
 	end
 	for _, p in ipairs(P:GetPlayers()) do
 		if p ~= LP and p.Character and (mt == nil or isEnemy(p)) then cc(p.Character) end
@@ -418,7 +425,8 @@ local function restoreR()
 		if not isFrozen(t) then for k, v in pairs(st) do pcall(function() t[k] = v end) end end
 	end
 end
-local function applyNoRec()
+-- full = true thì quét getgc (nặng), còn lại chỉ zero module đã require
+local function applyNoRec(full)
 	if not CFG.NR then return end
 	local seen = {}
 	local rel = RS:FindFirstChild("RELOCATED_MODULES")
@@ -441,7 +449,7 @@ local function applyNoRec()
 			end
 		end
 	end
-	if type(getgc) == "function" then
+	if full and type(getgc) == "function" then
 		pcall(function()
 			for _, obj in ipairs(getgc(true)) do
 				if type(obj) == "table" and not isFrozen(obj) and (
@@ -453,7 +461,14 @@ local function applyNoRec()
 		end)
 	end
 end
-task.spawn(function() while true do task.wait(2) if CFG.NR then pcall(applyNoRec) end end end)
+local nrTick = 0
+task.spawn(function()
+	while true do
+		task.wait(2)
+		nrTick += 1
+		if CFG.NR then pcall(applyNoRec, nrTick % 7 == 0) end
+	end
+end)
 
 local function tap(btn, fn)
 	local last = 0
@@ -561,7 +576,7 @@ swCard(0, 104, "Vòng đầu", function() return CFG.HC end, function(v) CFG.HC 
 swCard(0, 130, "Đường chỉ", function() return CFG.SNAP end, function(v) CFG.SNAP = v end)
 swCard(0, 156, "Thanh máu", function() return CFG.HP end, function(v) CFG.HP = v end)
 swCard(210, 0, "Aimbot", function() return CFG.AIM end, function(v) CFG.AIM = v K.updFov() if not v then K.setLock(nil) end end)
-swCard(210, 26, "Chống giật", function() return CFG.NR end, function(v) CFG.NR = v if v then pcall(applyNoRec) else restoreR() end end)
+swCard(210, 26, "Chống giật", function() return CFG.NR end, function(v) CFG.NR = v if v then pcall(applyNoRec, true) else restoreR() end end)
 
 local extra = Instance.new("Frame", main)
 extra.Position = UDim2.new(0, 12, 0, 290) extra.Size = UDim2.new(1, -24, 0, 24) extra.BackgroundTransparency = 1
@@ -616,7 +631,6 @@ local kSt = Instance.new("UIStroke", kBtn) kSt.Color = Color3.fromRGB(120, 170, 
 
 local function toggleMenu()
 	main.Visible = not main.Visible
-	main.Position = UDim2.fromScale(.5, .5)
 end
 dragOnly(kBtn, kBtn, toggleMenu)
 
@@ -641,5 +655,5 @@ U.InputBegan:Connect(function(i, pr)
 	if i.KeyCode == Enum.KeyCode.RightShift or i.KeyCode == Enum.KeyCode.K then toggleMenu() end
 end)
 
-task.spawn(function() task.wait(2) if CFG.NR then pcall(applyNoRec) end end)
-print("[Kaizo Hub v3.6 - Full Merged] Team=" .. tostring(K.myTeam()))
+task.spawn(function() task.wait(2) if CFG.NR then pcall(applyNoRec, true) end end)
+print("[Kaizo Hub v9 - Full Merged] Team=" .. tostring(K.myTeam()))
