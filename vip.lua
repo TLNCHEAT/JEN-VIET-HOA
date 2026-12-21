@@ -131,14 +131,18 @@ local function GetRoot(ch)
 	return ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("LowerTorso") or ch:FindFirstChild("Torso") or ch:FindFirstChildWhichIsA("BasePart")
 end
 local function Box(ch)
-	local h, r = GetHead(ch), GetRoot(ch) if not h or not r then return nil end
-	local t, ton = TS(h.Position + Vector3.new(0, 1, 0))
-	local off = r.Name == "HumanoidRootPart" and 3 or 2.5
-	local b, bon = TS(r.Position - Vector3.new(0, off, 0))
+	local h, r = GetHead(ch), GetRoot(ch)
+	if not h or not r then return nil end
+	local cf = r.CFrame
+	local t, ton = TS(cf.Position + Vector3.new(0, 2.8, 0))
+	local b, bon = TS(cf.Position - Vector3.new(0, 3.1, 0))
 	if not ton and not bon then return nil end
-	local hh = math.abs(t.Y - b.Y) if hh < 5 then return nil end
-	local w = hh * .55
-	return t.X - w / 2, math.min(t.Y, b.Y), w, hh
+	local hh = math.abs(b.Y - t.Y)
+	if hh < 8 then return nil end
+	local cx = (t.X + b.X) * 0.5
+	local topY = math.min(t.Y, b.Y)
+	local w = math.clamp(hh * 0.52, 14, 420)
+	return cx - w * 0.5, topY, w, hh
 end
 local function HPCol(p)
 	if p > .6 then return Color3.fromRGB(50, 255, 50) elseif p > .3 then return Color3.fromRGB(255, 180, 0) else return Color3.fromRGB(255, 50, 50) end
@@ -176,8 +180,9 @@ local function mk(ch, col, isBot)
 	return o
 end
 local function hide(o)
-	for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht", "hc", "sn", "tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
+	for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht"}) do if o[k] then o[k].Visible = false end end
 	if o.sk then for _, l in ipairs(o.sk) do l.Visible = false end end
+	for _, k in ipairs({"hc", "sn", "tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
 end
 local function del(o)
 	for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht", "hc", "sn", "tl", "ar", "ad"}) do if o[k] then pcall(function() o[k]:Remove() end) end end
@@ -191,7 +196,9 @@ local function upd(ch, o, col, isBot, cam, mp)
 	local vp = cam.ViewportSize local hs, hon = TS(h.Position) local m = 40
 	local inside = hon and hs.X > m and hs.X < vp.X - m and hs.Y > m and hs.Y < vp.Y - m
 	if not inside then
-		hide(o)
+		for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht"}) do if o[k] then o[k].Visible = false end end
+		if o.sk then for _, l in ipairs(o.sk) do l.Visible = false end end
+		if o.hc then o.hc.Visible = false end if o.sn then o.sn.Visible = false end
 		if CFG.OFF then
 			if not o.tl then o.tl = DN("Line", {Visible = false, Thickness = 3}) end
 			if not o.ad then o.ad = DN("Text", {Visible = false, Size = 12, Center = true, Outline = true, OutlineColor = Color3.new()}) end
@@ -205,6 +212,8 @@ local function upd(ch, o, col, isBot, cam, mp)
 				o.ar.Visible = true
 			end
 			if o.ad then o.ad.Color = col o.ad.Position = pos + Vector2.new(0, 14) o.ad.Text = math.floor(d / 3.14) .. "m" o.ad.Visible = true end
+		else
+			for _, k in ipairs({"tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
 		end
 		return
 	end
@@ -280,18 +289,23 @@ R:BindToRenderStep("DZ_ESP", Enum.RenderPriority.Last.Value + 3, function()
 	for ch, o in pairs(E) do if not seen[ch] then hide(o) end end
 end)
 
+local touchingCam = false
+U.TouchStarted:Connect(function(input, gp)
+	if gp then return end
+	local cam = W.CurrentCamera
+	if cam and input.Position.X > cam.ViewportSize.X * 0.45 then touchingCam = true end
+end)
+U.TouchEnded:Connect(function() touchingCam = false end)
+
 local function botAllowed(b) return GetRoot(b) ~= nil end
-local function aimPoint(ch)
-	local p = getPart(ch) if p then return p end
-	local bp = BODY[CFG.BI]
-	if bp then for _, n in ipairs(bp) do local pt = ch:FindFirstChild(n) if pt and pt:IsA("BasePart") then return pt end end end
-	return GetHead(ch) or GetRoot(ch)
-end
 local function validLock()
 	if not targetLock or not targetLock.Parent or not alive(targetLock) then targetLock = nil return false end
 	local pl = playerOf(targetLock)
-	if pl then if myTeam() ~= nil and not isEnemy(pl) then targetLock = nil return false end
-	elseif not CFG.BOT or not botAllowed(targetLock) then targetLock = nil return false end
+	if pl then
+		if myTeam() ~= nil and not isEnemy(pl) then targetLock = nil return false end
+	elseif not CFG.BOT or not botAllowed(targetLock) then
+		targetLock = nil return false
+	end
 	local mc = LP.Character
 	if mc then
 		local mr, tr = GetRoot(mc), GetRoot(targetLock)
@@ -299,10 +313,21 @@ local function validLock()
 	end
 	return true
 end
+local function aimPoint(ch)
+	local bp = BODY[CFG.BI]
+	if bp then
+		for _, n in ipairs(bp) do
+			local part = ch:FindFirstChild(n)
+			if part and part:IsA("BasePart") then return part end
+		end
+	end
+	return GetHead(ch) or GetRoot(ch)
+end
 local function findT()
 	local cam = W.CurrentCamera if not cam then return nil end
-	local sc = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
-	local rad, best, bd, mt = CFG.FOV / 2, nil, nil, myTeam()
+	local sc = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+	local rad, best, bd = CFG.FOV * 0.5, nil, nil
+	local mt = myTeam()
 	local function cc(ch)
 		if not alive(ch) then return end
 		local pt = aimPoint(ch) if not pt then return end
@@ -310,17 +335,23 @@ local function findT()
 		local dd = (Vector2.new(v.X, v.Y) - sc).Magnitude
 		if dd <= rad and (not bd or dd < bd) then best, bd = ch, dd end
 	end
-	for _, p in ipairs(P:GetPlayers()) do if p ~= LP and p.Character and (mt == nil or isEnemy(p)) then cc(p.Character) end end
-	if CFG.BOT then for _, b in ipairs(bots) do if b.Parent and botAllowed(b) then cc(b) end end end
+	for _, p in ipairs(P:GetPlayers()) do
+		if p ~= LP and p.Character and (mt == nil or isEnemy(p)) then cc(p.Character) end
+	end
+	if CFG.BOT then
+		for _, b in ipairs(bots) do if b.Parent and botAllowed(b) then cc(b) end end
+	end
 	return best
 end
 local function setCam(pos, al)
 	local cam = W.CurrentCamera if not pos or not cam then return end
-	local want = CFrame.lookAt(cam.CFrame.Position, pos)
-	cam.CFrame = al >= 1 and want or cam.CFrame:Lerp(want, math.clamp(al, .08, 1))
+	local origin = cam.CFrame.Position
+	local want = CFrame.lookAt(origin, pos)
+	local strength = touchingCam and math.min(al * 0.25, 0.12) or math.clamp(al, 0.05, 0.65)
+	cam.CFrame = cam.CFrame:Lerp(want, strength)
 end
 pcall(function() R:UnbindFromRenderStep("DZ_CAM") end)
-R:BindToRenderStep("DZ_CAM", Enum.RenderPriority.Last.Value + 10, function()
+R:BindToRenderStep("DZ_CAM", Enum.RenderPriority.Camera.Value + 2, function()
 	local cam, mc = W.CurrentCamera, LP.Character
 	if not cam or not mc or not alive(mc) then return end
 	if not CFG.AIM then targetLock = nil return end
@@ -340,50 +371,34 @@ local NR_KEYS = {
 
 local function isNRKey(k)
 	local kl = tostring(k):lower()
-	for _, kw in ipairs(NR_KEYS) do
-		if kl:find(kw, 1, true) then return true end
-	end
+	for _, kw in ipairs(NR_KEYS) do if kl:find(kw, 1, true) then return true end end
 	return false
 end
-
 local function isFrozen(t)
 	if type(table.isfrozen) ~= "function" then return false end
 	local ok, fr = pcall(table.isfrozen, t)
 	return ok and fr
 end
-
 local function zeroTable(t, seen, force)
 	if type(t) ~= "table" or seen[t] or isFrozen(t) then return end
-	seen[t] = true
-	orig[t] = orig[t] or {}
-	local st = orig[t]
+	seen[t] = true orig[t] = orig[t] or {} local st = orig[t]
 	for k, v in pairs(t) do
 		local z = force or isNRKey(k)
 		if type(v) == "number" and z then
-			if st[k] == nil then st[k] = v end
-			pcall(function() t[k] = 0 end)
+			if st[k] == nil then st[k] = v end pcall(function() t[k] = 0 end)
 		elseif typeof(v) == "Vector2" and z then
-			if st[k] == nil then st[k] = v end
-			pcall(function() t[k] = Vector2.zero end)
+			if st[k] == nil then st[k] = v end pcall(function() t[k] = Vector2.zero end)
 		elseif typeof(v) == "Vector3" and z then
-			if st[k] == nil then st[k] = v end
-			pcall(function() t[k] = Vector3.zero end)
-		elseif type(v) == "table" and z then
-			zeroTable(v, seen, true)
-		elseif type(v) == "table" then
-			zeroTable(v, seen, false)
-		end
+			if st[k] == nil then st[k] = v end pcall(function() t[k] = Vector3.zero end)
+		elseif type(v) == "table" and z then zeroTable(v, seen, true)
+		elseif type(v) == "table" then zeroTable(v, seen, false) end
 	end
 end
-
 local function restoreR()
 	for t, st in pairs(orig) do
-		if not isFrozen(t) then
-			for k, v in pairs(st) do pcall(function() t[k] = v end) end
-		end
+		if not isFrozen(t) then for k, v in pairs(st) do pcall(function() t[k] = v end) end end
 	end
 end
-
 local function applyNoRec()
 	if not CFG.NR then return end
 	local seen = {}
@@ -398,15 +413,11 @@ local function applyNoRec()
 		}
 		for _, p in ipairs(paths) do
 			local cur = sys
-			for _, name in ipairs(p) do
-				cur = cur and cur:FindFirstChild(name)
-			end
+			for _, name in ipairs(p) do cur = cur and cur:FindFirstChild(name) end
 			if cur and cur:IsA("ModuleScript") then
 				pcall(function()
 					local m = require(cur)
-					if type(m) == "table" then
-						zeroTable(m, seen, p[4] == "RecoilPatterns")
-					end
+					if type(m) == "table" then zeroTable(m, seen, p[4] == "RecoilPatterns") end
 				end)
 			end
 		end
@@ -414,33 +425,21 @@ local function applyNoRec()
 	if type(getgc) == "function" then
 		pcall(function()
 			for _, obj in ipairs(getgc(true)) do
-				if type(obj) == "table" and not isFrozen(obj) then
-					if rawget(obj, "aimPunch") ~= nil
-						or rawget(obj, "KickMul") ~= nil
-						or rawget(obj, "Climb") ~= nil
-						or rawget(obj, "KickSpeed") ~= nil
-						or (rawget(obj, "recoil") ~= nil and type(rawget(obj, "recoil")) == "table")
-						or rawget(obj, "spread") ~= nil then
-						zeroTable(obj, seen, false)
-					end
-				end
+				if type(obj) == "table" and not isFrozen(obj) and (
+					rawget(obj, "aimPunch") ~= nil or rawget(obj, "KickMul") ~= nil
+					or rawget(obj, "Climb") ~= nil or rawget(obj, "KickSpeed") ~= nil
+					or (type(rawget(obj, "recoil")) == "table") or rawget(obj, "spread") ~= nil
+				) then zeroTable(obj, seen, false) end
 			end
 		end)
 	end
 end
-
-task.spawn(function()
-	while true do
-		task.wait(2)
-		if CFG.NR then pcall(applyNoRec) end
-	end
-end)
+task.spawn(function() while true do task.wait(2) if CFG.NR then pcall(applyNoRec) end end end)
 
 local function tap(btn, fn)
 	local last = 0
 	btn.Activated:Connect(function() if tick() - last < .2 then return end last = tick() pcall(fn) end)
 end
-
 local function dragOnly(h, obj, onClick)
 	local dn, mv, ds, sp = false, false
 	h.InputBegan:Connect(function(i)
@@ -456,7 +455,7 @@ local function dragOnly(h, obj, onClick)
 		end
 	end)
 	U.InputEnded:Connect(function(i)
-		if dn and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+		if dn and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType.Touch) then
 			dn = false if not mv and onClick then pcall(onClick) end
 		end
 	end)
