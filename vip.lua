@@ -176,9 +176,8 @@ local function mk(ch, col, isBot)
 	return o
 end
 local function hide(o)
-	for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht"}) do if o[k] then o[k].Visible = false end end
+	for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht", "hc", "sn", "tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
 	if o.sk then for _, l in ipairs(o.sk) do l.Visible = false end end
-	for _, k in ipairs({"hc", "sn", "tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
 end
 local function del(o)
 	for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht", "hc", "sn", "tl", "ar", "ad"}) do if o[k] then pcall(function() o[k]:Remove() end) end end
@@ -192,9 +191,7 @@ local function upd(ch, o, col, isBot, cam, mp)
 	local vp = cam.ViewportSize local hs, hon = TS(h.Position) local m = 40
 	local inside = hon and hs.X > m and hs.X < vp.X - m and hs.Y > m and hs.Y < vp.Y - m
 	if not inside then
-		for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht"}) do if o[k] then o[k].Visible = false end end
-		if o.sk then for _, l in ipairs(o.sk) do l.Visible = false end end
-		if o.hc then o.hc.Visible = false end if o.sn then o.sn.Visible = false end
+		hide(o)
 		if CFG.OFF then
 			if not o.tl then o.tl = DN("Line", {Visible = false, Thickness = 3}) end
 			if not o.ad then o.ad = DN("Text", {Visible = false, Size = 12, Center = true, Outline = true, OutlineColor = Color3.new()}) end
@@ -208,8 +205,6 @@ local function upd(ch, o, col, isBot, cam, mp)
 				o.ar.Visible = true
 			end
 			if o.ad then o.ad.Color = col o.ad.Position = pos + Vector2.new(0, 14) o.ad.Text = math.floor(d / 3.14) .. "m" o.ad.Visible = true end
-		else
-			for _, k in ipairs({"tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
 		end
 		return
 	end
@@ -285,15 +280,17 @@ R:BindToRenderStep("DZ_ESP", Enum.RenderPriority.Last.Value + 3, function()
 	for ch, o in pairs(E) do if not seen[ch] then hide(o) end end
 end)
 
-local function botAllowed(b)
-	if b.Name:lower():find("runner") then return false end
-	local rt = GetRoot(b)
-	return not (rt and rt.AssemblyLinearVelocity and rt.AssemblyLinearVelocity.Magnitude > 2.5)
+local function botAllowed(b) return GetRoot(b) ~= nil end
+local function aimPoint(ch)
+	local p = getPart(ch) if p then return p end
+	local bp = BODY[CFG.BI]
+	if bp then for _, n in ipairs(bp) do local pt = ch:FindFirstChild(n) if pt and pt:IsA("BasePart") then return pt end end end
+	return GetHead(ch) or GetRoot(ch)
 end
 local function validLock()
 	if not targetLock or not targetLock.Parent or not alive(targetLock) then targetLock = nil return false end
 	local pl = playerOf(targetLock)
-	if pl then if not isEnemy(pl) then targetLock = nil return false end
+	if pl then if myTeam() ~= nil and not isEnemy(pl) then targetLock = nil return false end
 	elseif not CFG.BOT or not botAllowed(targetLock) then targetLock = nil return false end
 	local mc = LP.Character
 	if mc then
@@ -305,30 +302,30 @@ end
 local function findT()
 	local cam = W.CurrentCamera if not cam then return nil end
 	local sc = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
-	local rad, best, bd = CFG.FOV / 2, nil, nil
+	local rad, best, bd, mt = CFG.FOV / 2, nil, nil, myTeam()
 	local function cc(ch)
 		if not alive(ch) then return end
-		local pt = getPart(ch) if not pt then return end
+		local pt = aimPoint(ch) if not pt then return end
 		local v, on = cam:WorldToViewportPoint(pt.Position) if not on or v.Z <= 0 then return end
 		local dd = (Vector2.new(v.X, v.Y) - sc).Magnitude
 		if dd <= rad and (not bd or dd < bd) then best, bd = ch, dd end
 	end
-	for _, p in ipairs(P:GetPlayers()) do if p ~= LP and isEnemy(p) and p.Character then cc(p.Character) end end
+	for _, p in ipairs(P:GetPlayers()) do if p ~= LP and p.Character and (mt == nil or isEnemy(p)) then cc(p.Character) end end
 	if CFG.BOT then for _, b in ipairs(bots) do if b.Parent and botAllowed(b) then cc(b) end end end
 	return best
 end
 local function setCam(pos, al)
 	local cam = W.CurrentCamera if not pos or not cam then return end
 	local want = CFrame.lookAt(cam.CFrame.Position, pos)
-	cam.CFrame = al >= 1 and want or cam.CFrame:Lerp(want, math.clamp(al, .05, 1))
+	cam.CFrame = al >= 1 and want or cam.CFrame:Lerp(want, math.clamp(al, .08, 1))
 end
 pcall(function() R:UnbindFromRenderStep("DZ_CAM") end)
-R:BindToRenderStep("DZ_CAM", Enum.RenderPriority.Last.Value + 2, function()
+R:BindToRenderStep("DZ_CAM", Enum.RenderPriority.Last.Value + 10, function()
 	local cam, mc = W.CurrentCamera, LP.Character
 	if not cam or not mc or not alive(mc) then return end
 	if not CFG.AIM then targetLock = nil return end
 	if not validLock() then targetLock = findT() lockTime = tick() end
-	local pt = targetLock and (getPart(targetLock) or GetHead(targetLock))
+	local pt = targetLock and aimPoint(targetLock)
 	if pt then setCam(pt.Position, CFG.SM) end
 end)
 
@@ -336,35 +333,114 @@ getgenv().KAIZO_P1 = {CFG = CFG, BODY = BODY, NAMES = NAMES, pg = pg, P = P, U =
 local K = getgenv().KAIZO_P1
 local CFG, BODY, NAMES, pg, P, U, RS = K.CFG, K.BODY, K.NAMES, K.pg, K.P, K.U, K.RS
 local orig = {}
+local NR_KEYS = {
+	"recoil", "kick", "kickmul", "kickdamp", "kickspeed",
+	"climb", "shake", "sway", "spread", "aimpunch", "pattern"
+}
 
-local function zeroR(t, seen, force)
-	if type(t) ~= "table" or seen[t] then return end
-	seen[t] = true orig[t] = orig[t] or {} local st = orig[t]
+local function isNRKey(k)
+	local kl = tostring(k):lower()
+	for _, kw in ipairs(NR_KEYS) do
+		if kl:find(kw, 1, true) then return true end
+	end
+	return false
+end
+
+local function isFrozen(t)
+	if type(table.isfrozen) ~= "function" then return false end
+	local ok, fr = pcall(table.isfrozen, t)
+	return ok and fr
+end
+
+local function zeroTable(t, seen, force)
+	if type(t) ~= "table" or seen[t] or isFrozen(t) then return end
+	seen[t] = true
+	orig[t] = orig[t] or {}
+	local st = orig[t]
 	for k, v in pairs(t) do
-		local kl = tostring(k):lower()
-		local z = force or kl:find("recoil") or kl:find("kick") or kl:find("spread") or kl:find("climb") or kl:find("shake") or kl:find("sway") or kl:find("pattern")
-		if type(v) == "number" and z then st[k] = st[k] or v t[k] = 0
-		elseif typeof(v) == "Vector2" and z then st[k] = st[k] or v t[k] = Vector2.zero
-		elseif typeof(v) == "Vector3" and z then st[k] = st[k] or v t[k] = Vector3.zero
-		elseif type(v) == "table" then zeroR(v, seen, z) end
+		local z = force or isNRKey(k)
+		if type(v) == "number" and z then
+			if st[k] == nil then st[k] = v end
+			pcall(function() t[k] = 0 end)
+		elseif typeof(v) == "Vector2" and z then
+			if st[k] == nil then st[k] = v end
+			pcall(function() t[k] = Vector2.zero end)
+		elseif typeof(v) == "Vector3" and z then
+			if st[k] == nil then st[k] = v end
+			pcall(function() t[k] = Vector3.zero end)
+		elseif type(v) == "table" and z then
+			zeroTable(v, seen, true)
+		elseif type(v) == "table" then
+			zeroTable(v, seen, false)
+		end
 	end
 end
+
 local function restoreR()
-	for t, st in pairs(orig) do for k, v in pairs(st) do pcall(function() t[k] = v end) end end
+	for t, st in pairs(orig) do
+		if not isFrozen(t) then
+			for k, v in pairs(st) do pcall(function() t[k] = v end) end
+		end
+	end
 end
+
 local function applyNoRec()
 	if not CFG.NR then return end
-	for _, n in ipairs({"RecoilPatterns", "WeaponStats", "WeaponConfig", "CameraConfig", "CameraClientService", "WeaponClientService"}) do
-		local d = RS:FindFirstChild(n, true)
-		if d and d:IsA("ModuleScript") then pcall(function() local m = require(d) if type(m) == "table" then zeroR(m, {}, false) end end) end
+	local seen = {}
+	local rel = RS:FindFirstChild("RELOCATED_MODULES")
+	local sys = rel and rel:FindFirstChild("Systems")
+	if sys then
+		local paths = {
+			{"Gameplay", "WeaponSystem", "SystemPackage", "RecoilPatterns"},
+			{"Gameplay", "WeaponSystem", "SystemPackage", "WeaponStats"},
+			{"Gameplay", "WeaponSystem", "SystemPackage", "WeaponConfig"},
+			{"Presentation", "CameraSystem", "SystemPackage", "CameraConfig"},
+		}
+		for _, p in ipairs(paths) do
+			local cur = sys
+			for _, name in ipairs(p) do
+				cur = cur and cur:FindFirstChild(name)
+			end
+			if cur and cur:IsA("ModuleScript") then
+				pcall(function()
+					local m = require(cur)
+					if type(m) == "table" then
+						zeroTable(m, seen, p[4] == "RecoilPatterns")
+					end
+				end)
+			end
+		end
+	end
+	if type(getgc) == "function" then
+		pcall(function()
+			for _, obj in ipairs(getgc(true)) do
+				if type(obj) == "table" and not isFrozen(obj) then
+					if rawget(obj, "aimPunch") ~= nil
+						or rawget(obj, "KickMul") ~= nil
+						or rawget(obj, "Climb") ~= nil
+						or rawget(obj, "KickSpeed") ~= nil
+						or (rawget(obj, "recoil") ~= nil and type(rawget(obj, "recoil")) == "table")
+						or rawget(obj, "spread") ~= nil then
+						zeroTable(obj, seen, false)
+					end
+				end
+			end
+		end)
 	end
 end
-task.spawn(function() while true do task.wait(3) if CFG.NR then pcall(applyNoRec) end end end)
+
+task.spawn(function()
+	while true do
+		task.wait(2)
+		if CFG.NR then pcall(applyNoRec) end
+	end
+end)
 
 local function tap(btn, fn)
 	local last = 0
 	btn.Activated:Connect(function() if tick() - last < .2 then return end last = tick() pcall(fn) end)
 end
+
 local function dragOnly(h, obj, onClick)
 	local dn, mv, ds, sp = false, false
 	h.InputBegan:Connect(function(i)
@@ -457,7 +533,7 @@ local function swCard(x, y, txt, get, set)
 end
 
 swCard(0, 0, "ESP Địch", function() return CFG.ESP end, function(v) CFG.ESP = v end)
-swCard(0, 26, "ESP Bot", function() return CFG.BOT end, function(v) CFG.BOT = v if v then pcall(scanBots) end end)
+swCard(0, 26, "ESP Bot", function() return CFG.BOT end, function(v) CFG.BOT = v if v then pcall(K.scanBots) end end)
 swCard(0, 52, "Mũi tên ngoài MH", function() return CFG.OFF end, function(v) CFG.OFF = v end)
 swCard(0, 78, "Khung xương", function() return CFG.SKEL end, function(v) CFG.SKEL = v end)
 swCard(0, 104, "Vòng đầu", function() return CFG.HC end, function(v) CFG.HC = v end)
@@ -536,4 +612,4 @@ U.InputBegan:Connect(function(i, pr)
 end)
 
 task.spawn(function() task.wait(2) if CFG.NR then pcall(applyNoRec) end end)
-print("[Kaizo Hub v9 - Split Fixed] Team=" .. tostring(K.myTeam()))
+print("[Kaizo Hub v9 - Full Fixed] Team=" .. tostring(K.myTeam()))
