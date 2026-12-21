@@ -1,484 +1,363 @@
---// ============================================================
---//  FLOATING BUBBLE (kiểu "định vị" Free Fire) + MENU KÍNH MỜ
---//  Dán vào executor  |  kéo thả bong bóng, chạm để mở menu
---// ============================================================
-local Players            = game:GetService("Players")
-local UserInputService   = game:GetService("UserInputService")
-local TweenService       = game:GetService("TweenService")
-local lp                 = Players.LocalPlayer
+-- DROPZONE v10 (ESP viền xuyên tường + phân màu sau tường | Silent Aim có Wall Check chỉnh được | No Recoil cũ)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = workspace
+local LP = Players.LocalPlayer
 
-local PARENT = (gethui and gethui()) or game:GetService("CoreGui")
-
--- ================== CONFIG ==================
 local CFG = {
-    accent      = Color3.fromRGB(0, 214, 255),   -- xanh cyan
-    accent2     = Color3.fromRGB(138, 92, 255),  -- tím
-    panelBg     = Color3.fromRGB(18, 18, 24),
-    textColor   = Color3.fromRGB(235, 240, 250),
-    dimText     = Color3.fromRGB(140, 148, 165),
-    bubbleSize  = 54,
-    snapMargin  = 14,
-    menuWidth   = 288,
-    menuHeight  = 366,
+	ESP = true,
+	BOT = true,
+	SILENT = false,       -- bật tay sau khi vào trận
+	WALL_CHECK = true,    -- TRUE = không aim sau tường
+	NR = false,
+	MAX_DIST = 900,
+	FOV = 220,
+	TARGET_PART = 1       -- 1: Đầu, 2: Ngực, 3: Chân
 }
-local ACCENT, ACCENT2 = CFG.accent, CFG.accent2
-local TWEEN_FAST = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local TWEEN_SNAP = TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 
--- ================== HELPERS ==================
-local function corner(o, r)
-    local c = Instance.new("UICorner")
-    c.CornerRadius = r or UDim.new(0, 12)
-    c.Parent = o
-    return c
+local PARTS = {{"Head"}, {"UpperTorso", "Torso"}, {"HumanoidRootPart", "LowerTorso"}}
+local PART_NAMES = {"Đầu", "Ngực", "Chân"}
+
+local function humOf(m) return m and m:FindFirstChildOfClass("Humanoid") end
+local function alive(m) local h = humOf(m) return h and h.Health > 0 end
+local function rootOf(m)
+	return m and (m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("LowerTorso") or m:FindFirstChild("Torso") or m:FindFirstChildWhichIsA("BasePart"))
 end
-local function stroke(o, col, th, tr)
-    local s = Instance.new("UIStroke")
-    s.Color = col or ACCENT
-    s.Thickness = th or 1
-    s.Transparency = tr or 0.4
-    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    s.Parent = o
-    return s
+local function headOf(m) return m and (m:FindFirstChild("Head") or rootOf(m)) end
+local function teamOf(p)
+	if not p then return nil end
+	local c = p.Character
+	if c and c:GetAttribute("TeamId") ~= nil then return c:GetAttribute("TeamId") end
+	if p:GetAttribute("TeamId") ~= nil then return p:GetAttribute("TeamId") end
+	return p.Team and p.Team.Name or nil
 end
-local function grad(o, c1, c2, rot)
-    local g = Instance.new("UIGradient")
-    g.Color = ColorSequence.new(c1, c2)
-    g.Rotation = rot or 90
-    g.Parent = o
-    return g
-end
-local function new(class, props, parent)
-    local o = Instance.new(class)
-    for k, v in pairs(props or {}) do o[k] = v end
-    o.Parent = parent
-    return o
-end
-local function clamp(v, a, b)
-    if v < a then return a end
-    if v > b then return b end
-    return v
-end
-local function viewport()
-    local cam = workspace.CurrentCamera
-    if cam then return cam.ViewportSize end
-    return Vector2.new(1280, 720)
+local function enemyOf(p)
+	if not p or p == LP then return false end
+	local a, b = teamOf(LP), teamOf(p)
+	if a == nil or b == nil then return true end
+	return tostring(a) ~= tostring(b)
 end
 
--- ================== ROOT ==================
-local gui = Instance.new("ScreenGui")
-gui.Name = "FFMenu_" .. tostring(math.random(100000, 999999))
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.DisplayOrder = 999
-gui.Parent = PARENT
-
--- ================== SHADOW LAYER ==================
-local function softShadow(parent, radius)
-    for i = 1, 3 do
-        local s = new("Frame", {
-            BackgroundColor3 = Color3.new(0, 0, 0),
-            BackgroundTransparency = 0.72 + i * 0.05,
-            Size = UDim2.new(1, i * 8, 1, i * 8),
-            Position = UDim2.new(0, -i * 4, 0, -i * 4),
-            ZIndex = parent.ZIndex - 1,
-            BorderSizePixel = 0,
-        }, parent.Parent)
-        corner(s, UDim.new(0, radius + i * 4))
-    end
+-- Dọn UI & ESP cũ
+local pg = LP:WaitForChild("PlayerGui")
+for _, n in ipairs({"DZ_FOV_G", "DZ_FALLBACK_GUI", "DZ_FALLBACK_BTN"}) do
+	local o = pg:FindFirstChild(n) if o then o:Destroy() end
+end
+for _, v in ipairs(Workspace:GetDescendants()) do
+	if v.Name == "DZ_HL" or v.Name == "DZ_TG" then pcall(function() v:Destroy() end) end
 end
 
--- ================== BUBBLE (định vị) ==================
-local kb = new("TextButton", {
-    Name = "Bubble",
-    Size = UDim2.fromOffset(CFG.bubbleSize, CFG.bubbleSize),
-    Position = UDim2.new(1, -90, 0.5, -27),
-    BackgroundColor3 = Color3.fromRGB(28, 28, 38),
-    Text = "",
-    AutoButtonColor = false,
-    ClipsDescendants = true,
-    ZIndex = 50,
-}, gui)
+-- Raycast check tường (dùng chung cho cả ESP và Silent Aim, chạy NGOÀI hook)
+local wallParams = RaycastParams.new()
+wallParams.FilterType = Enum.RaycastFilterType.Exclude
+local function canSee(origin, pt, model)
+	if not pt or not model then return false end
+	local ignore = {}
+	if LP.Character then ignore[#ignore + 1] = LP.Character end
+	wallParams.FilterDescendantsInstances = ignore
+	local hit = Workspace:Raycast(origin, pt.Position - origin, wallParams)
+	return (not hit) or hit.Instance:IsDescendantOf(model) or hit.Instance.Transparency >= 0.85
+end
 
-corner(kb, UDim.new(1, 0))
-stroke(kb, ACCENT, 1.6, 0.15)
-local kbGrad = grad(kb, Color3.fromRGB(40, 42, 58), Color3.fromRGB(22, 22, 30), 135)
+-- ================= NO RECOIL (GIỮ NGUYÊN) =================
+local orig = {}
+local NR_KEYS = {"recoil", "kick", "kickmul", "kickdamp", "kickspeed", "climb", "shake", "sway", "spread", "aimpunch", "pattern"}
+local function isNRKey(k)
+	local kl = tostring(k):lower()
+	for _, kw in ipairs(NR_KEYS) do if kl:find(kw, 1, true) then return true end end
+	return false
+end
+local function isFrozen(t)
+	if type(table.isfrozen) ~= "function" then return false end
+	local ok, fr = pcall(table.isfrozen, t)
+	return ok and fr
+end
+local function zeroTable(t, seen, force)
+	if type(t) ~= "table" or seen[t] or isFrozen(t) then return end
+	seen[t] = true
+	orig[t] = orig[t] or {}
+	local st = orig[t]
+	for k, v in pairs(t) do
+		local z = force or isNRKey(k)
+		if type(v) == "number" and z then
+			if st[k] == nil then st[k] = v end
+			pcall(function() t[k] = 0 end)
+		elseif typeof(v) == "Vector2" and z then
+			if st[k] == nil then st[k] = v end
+			pcall(function() t[k] = Vector2.zero end)
+		elseif typeof(v) == "Vector3" and z then
+			if st[k] == nil then st[k] = v end
+			pcall(function() t[k] = Vector3.zero end)
+		elseif type(v) == "table" then
+			zeroTable(v, seen, force or z)
+		end
+	end
+end
+local function restoreR()
+	for t, st in pairs(orig) do
+		if not isFrozen(t) then
+			for k, v in pairs(st) do pcall(function() t[k] = v end) end
+		end
+	end
+end
+local function applyNoRec()
+	if not CFG.NR then return end
+	local seen = {}
+	local rel = ReplicatedStorage:FindFirstChild("RELOCATED_MODULES")
+	local sys = rel and rel:FindFirstChild("Systems")
+	if not sys then return end
+	local paths = {
+		{"Gameplay", "WeaponSystem", "SystemPackage", "RecoilPatterns"},
+		{"Gameplay", "WeaponSystem", "SystemPackage", "WeaponStats"},
+		{"Gameplay", "WeaponSystem", "SystemPackage", "WeaponConfig"},
+	}
+	for _, p in ipairs(paths) do
+		local cur = sys
+		for _, name in ipairs(p) do cur = cur and cur:FindFirstChild(name) end
+		if cur and cur:IsA("ModuleScript") then
+			pcall(function()
+				local m = require(cur)
+				if type(m) == "table" then zeroTable(m, seen, p[4] == "RecoilPatterns") end
+			end)
+		end
+	end
+end
 
-local glow = new("Frame", {
-    Size = UDim2.fromScale(1, 1),
-    BackgroundColor3 = ACCENT,
-    BackgroundTransparency = 0.55,
-    ZIndex = 49,
-    BorderSizePixel = 0,
-}, gui)
-glow.Position = kb.Position
-corner(glow, UDim.new(1, 0))
-stroke(glow, ACCENT, 2, 0.55)
-grad(glow, ACCENT, ACCENT2, 90)
+-- ================= QUÉT BOT (GIỚI HẠN 35 CON ĐỂ NHẸ) =================
+local bots = {}
+local function scanBots()
+	local out, pc = {}, {}
+	for _, p in ipairs(Players:GetPlayers()) do if p.Character then pc[p.Character] = true end end
+	for _, o in ipairs(Workspace:GetDescendants()) do
+		if #out >= 35 then break end
+		if o:IsA("Model") and not pc[o] and alive(o) and rootOf(o) then
+			out[#out + 1] = o
+		end
+	end
+	bots = out
+end
+scanBots()
 
--- icon trong bong bóng
-local icon = new("TextLabel", {
-    Size = UDim2.fromScale(1, 1),
-    BackgroundTransparency = 1,
-    Text = "✦",
-    TextColor3 = Color3.fromRGB(245, 250, 255),
-    TextScaled = true,
-    Font = Enum.Font.GothamBold,
-    ZIndex = 51,
-}, kb)
-new("UIPadding", { PaddingTop = UDim.new(0, 11), PaddingBottom = UDim.new(0, 11), PaddingLeft = UDim.new(0, 11), PaddingRight = UDim.new(0, 11) }, icon)
+-- ================= ESP ĐỊNH VỊ MỚI (VIỀN + TAG + PHÂN MÀU SAU TƯỜNG) =================
+local tracked = {}
+local function clearEsp(m)
+	if not m then return end
+	local hl = m:FindFirstChild("DZ_HL") if hl then hl:Destroy() end
+	local h = headOf(m)
+	local tg = h and h:FindFirstChild("DZ_TG") if tg then tg:Destroy() end
+end
+local function attachEsp(m, isBot, dist, visible)
+	local h = headOf(m) if not h then return end
+	-- Xanh lá = địch thấy rõ | Đỏ = địch sau tường | Vàng = bot thấy rõ | Cam = bot sau tường
+	local col
+	if isBot then
+		col = visible and Color3.fromRGB(255, 220, 60) or Color3.fromRGB(255, 130, 35)
+	else
+		col = visible and Color3.fromRGB(60, 255, 130) or Color3.fromRGB(255, 65, 65)
+	end
 
--- nhịp thở nhẹ cho glow
+	local hl = m:FindFirstChild("DZ_HL")
+	if not hl then
+		hl = Instance.new("Highlight")
+		hl.Name = "DZ_HL"
+		hl.FillTransparency = 0.78
+		hl.OutlineTransparency = 0.1
+		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		hl.Parent = m
+	end
+	hl.FillColor = col
+	hl.OutlineColor = col
+
+	local tg = h:FindFirstChild("DZ_TG")
+	if not tg then
+		tg = Instance.new("BillboardGui", h)
+		tg.Name = "DZ_TG"
+		tg.Adornee = h
+		tg.AlwaysOnTop = true
+		tg.Size = UDim2.new(0, 150, 0, 20)
+		tg.StudsOffset = Vector3.new(0, 2.4, 0)
+		tg.MaxDistance = CFG.MAX_DIST
+		local lb = Instance.new("TextLabel", tg)
+		lb.Name = "L"
+		lb.Size = UDim2.fromScale(1, 1)
+		lb.BackgroundTransparency = 1
+		lb.Font = Enum.Font.GothamBold
+		lb.TextSize = 11
+		lb.TextStrokeTransparency = 0.2
+		lb.TextStrokeColor3 = Color3.new(0, 0, 0)
+	end
+	local lb = tg:FindFirstChild("L")
+	if lb then
+		local hm = humOf(m)
+		local tagVis = visible and "●" or "○"
+		lb.TextColor3 = col
+		lb.Text = string.format("%s %s%s · %dHP · %dm", tagVis, isBot and "BOT " or "", m.Name, hm and math.floor(hm.Health) or 0, math.floor(dist / 3.14))
+	end
+end
+
 task.spawn(function()
-    while gui.Parent do
-        local t = TweenService:Create(glow, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { BackgroundTransparency = 0.75 })
-        t:Play(); t.Completed:Wait()
-        local t2 = TweenService:Create(glow, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { BackgroundTransparency = 0.45 })
-        t2:Play(); t2.Completed:Wait()
-    end
+	local n = 0
+	while true do
+		task.wait(0.22)
+		n += 1
+		if n % 25 == 0 and CFG.BOT then pcall(scanBots) end
+		local cam = Workspace.CurrentCamera
+		local mr = LP.Character and rootOf(LP.Character)
+		local mp = mr and mr.Position or (cam and cam.CFrame.Position) or Vector3.zero
+		local origin = cam and cam.CFrame.Position or mp
+		local seen = {}
+		if CFG.ESP then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= LP and p.Character and alive(p.Character) and enemyOf(p) then
+					local r = rootOf(p.Character)
+					if r then
+						local d = (r.Position - mp).Magnitude
+						if d <= CFG.MAX_DIST then
+							seen[p.Character] = true tracked[p.Character] = true
+							attachEsp(p.Character, false, d, canSee(origin, headOf(p.Character), p.Character))
+						end
+					end
+				end
+			end
+			if CFG.BOT then
+				for _, b in ipairs(bots) do
+					if b.Parent and alive(b) then
+						local r = rootOf(b)
+						if r then
+							local d = (r.Position - mp).Magnitude
+							if d <= CFG.MAX_DIST then
+								seen[b] = true tracked[b] = true
+								attachEsp(b, true, d, canSee(origin, headOf(b), b))
+							end
+						end
+					end
+				end
+			end
+		end
+		for m in pairs(tracked) do if not seen[m] then clearEsp(m) tracked[m] = nil end end
+	end
 end)
 
--- ================== MENU PANEL ==================
-local menu = new("Frame", {
-    Name = "Menu",
-    Size = UDim2.fromOffset(CFG.menuWidth, CFG.menuHeight),
-    Position = UDim2.fromOffset(-1000, -1000),
-    BackgroundColor3 = CFG.panelBg,
-    BackgroundTransparency = 0.06,
-    Visible = false,
-    ClipsDescendants = false,
-    ZIndex = 60,
-}, gui)
-corner(menu, UDim.new(0, 18))
-stroke(menu, Color3.fromRGB(70, 76, 96), 1.4, 0.35)
-grad(menu, Color3.fromRGB(30, 31, 42), Color3.fromRGB(14, 14, 20), 90)
+-- ================= FOV + SILENT AIM (CACHE NGOÀI HOOK, CÓ WALL CHECK) =================
+local fovGui = Instance.new("ScreenGui", pg)
+fovGui.Name = "DZ_FOV_G" fovGui.IgnoreGuiInset = true fovGui.ResetOnSpawn = false fovGui.DisplayOrder = 4
+local ring = Instance.new("Frame", fovGui)
+ring.AnchorPoint = Vector2.new(0.5, 0.5) ring.Position = UDim2.fromScale(0.5, 0.5) ring.BackgroundTransparency = 1 ring.Visible = false
+Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+local ringSt = Instance.new("UIStroke", ring) ringSt.Color = Color3.fromRGB(120, 235, 185) ringSt.Thickness = 1.3 ringSt.Transparency = 0.35
+local function syncFov() ring.Size = UDim2.new(0, CFG.FOV, 0, CFG.FOV) ring.Visible = CFG.SILENT end
+syncFov()
 
--- viền gradient phát sáng
-local edge = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 2),
-    BackgroundColor3 = Color3.new(1, 1, 1),
-    BorderSizePixel = 0,
-    ZIndex = 62,
-}, menu)
-corner(edge, UDim.new(1, 0))
-grad(edge, ACCENT, ACCENT2, 0)
-
--- header
-local header = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 58),
-    BackgroundTransparency = 1,
-    ZIndex = 61,
-}, menu)
-
-new("TextLabel", {
-    Text = "KAIZO HUB",
-    Position = UDim2.fromOffset(18, 12),
-    Size = UDim2.fromOffset(170, 20),
-    BackgroundTransparency = 1,
-    Font = Enum.Font.GothamBold,
-    TextSize = 16,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextColor3 = CFG.textColor,
-    ZIndex = 62,
-}, header)
-
-local sub = new("TextLabel", {
-    Text = "v1 • floating menu",
-    Position = UDim2.fromOffset(18, 30),
-    Size = UDim2.fromOffset(170, 14),
-    BackgroundTransparency = 1,
-    Font = Enum.Font.Gotham,
-    TextSize = 11,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextColor3 = CFG.dimText,
-    ZIndex = 62,
-}, header)
-
-local dot = new("Frame", {
-    Size = UDim2.fromOffset(8, 8),
-    Position = UDim2.new(1, -26, 0, 18),
-    BackgroundColor3 = Color3.fromRGB(60, 230, 130),
-    BorderSizePixel = 0,
-    ZIndex = 62,
-}, header)
-corner(dot, UDim.new(1, 0))
-
--- nút đóng
-local close = new("TextButton", {
-    Text = "✕",
-    Size = UDim2.fromOffset(28, 28),
-    Position = UDim2.new(1, -34, 0, 14),
-    BackgroundColor3 = Color3.fromRGB(48, 48, 62),
-    BackgroundTransparency = 0.35,
-    Font = Enum.Font.GothamBold,
-    TextSize = 13,
-    TextColor3 = Color3.fromRGB(220, 226, 240),
-    AutoButtonColor = false,
-    ZIndex = 63,
-}, header)
-corner(close, UDim.new(0, 9))
-
--- đường kẻ
-new("Frame", {
-    Size = UDim2.new(1, -36, 0, 1),
-    Position = UDim2.fromOffset(18, 58),
-    BackgroundColor3 = Color3.fromRGB(70, 76, 96),
-    BackgroundTransparency = 0.4,
-    BorderSizePixel = 0,
-    ZIndex = 62,
-}, menu)
-
--- vùng nội dung
-local scroll = new("ScrollingFrame", {
-    Position = UDim2.fromOffset(14, 68),
-    Size = UDim2.new(1, -28, 1, -136),
-    BackgroundTransparency = 1,
-    ScrollBarThickness = 3,
-    ScrollBarImageColor3 = ACCENT,
-    CanvasSize = UDim2.new(),
-    AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    ZIndex = 62,
-}, menu)
-
--- ================== ROW / TOGGLE ==================
-local state = {}
-local actions = {}
-
-local function makeRow(parent, label, desc, defaultOn, onChanged)
-    local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 46),
-        BackgroundColor3 = Color3.fromRGB(30, 31, 42),
-        BackgroundTransparency = 0.35,
-        BorderSizePixel = 0,
-        ZIndex = 62,
-    }, parent)
-    corner(row, UDim.new(0, 12))
-    stroke(row, Color3.fromRGB(70, 76, 96), 1, 0.6)
-
-    local lbl = new("TextLabel", {
-        Text = label,
-        Position = UDim2.fromOffset(12, 7),
-        Size = UDim2.new(1, -74, 0, 16),
-        BackgroundTransparency = 1,
-        Font = Enum.Font.GothamMedium,
-        TextSize = 12,
-        TextColor3 = CFG.textColor,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        ZIndex = 63,
-    }, row)
-
-    new("TextLabel", {
-        Text = desc,
-        Position = UDim2.fromOffset(12, 24),
-        Size = UDim2.new(1, -74, 0, 14),
-        BackgroundTransparency = 1,
-        Font = Enum.Font.Gotham,
-        TextSize = 10,
-        TextColor3 = CFG.dimText,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        ZIndex = 63,
-    }, row)
-
-    local track = new("TextButton", {
-        Text = "",
-        Size = UDim2.fromOffset(44, 22),
-        Position = UDim2.new(1, -56, 0.5, -11),
-        BackgroundColor3 = Color3.fromRGB(56, 58, 74),
-        AutoButtonColor = false,
-        ZIndex = 63,
-    }, row)
-    corner(track, UDim.new(1, 0))
-    stroke(track, Color3.fromRGB(90, 96, 120), 1, 0.6)
-
-    local knob = new("Frame", {
-        Size = UDim2.fromOffset(16, 16),
-        Position = UDim2.fromOffset(3, 3),
-        BackgroundColor3 = Color3.fromRGB(200, 205, 220),
-        BorderSizePixel = 0,
-        ZIndex = 64,
-    }, track)
-    corner(knob, UDim.new(1, 0))
-
-    local on = defaultOn and true or false
-    state[label] = on
-
-    local function render()
-        if on then
-            TweenService:Create(track, TWEEN_FAST, { BackgroundColor3 = ACCENT }):Play()
-            TweenService:Create(knob, TWEEN_FAST, { Position = UDim2.fromOffset(25, 3), BackgroundColor3 = Color3.new(1, 1, 1) }):Play()
-        else
-            TweenService:Create(track, TWEEN_FAST, { BackgroundColor3 = Color3.fromRGB(56, 58, 74) }):Play()
-            TweenService:Create(knob, TWEEN_FAST, { Position = UDim2.fromOffset(3, 3), BackgroundColor3 = Color3.fromRGB(200, 205, 220) }):Play()
-        end
-    end
-    render()
-
-    track.MouseButton1Click:Connect(function()
-        on = not on
-        state[label] = on
-        render()
-        if onChanged then pcall(onChanged, on) end
-    end)
-
-    -- hover
-    row.MouseEnter:Connect(function()
-        TweenService:Create(row, TWEEN_FAST, { BackgroundTransparency = 0.15 }):Play()
-    end)
-    row.MouseLeave:Connect(function()
-        TweenService:Create(row, TWEEN_FAST, { BackgroundTransparency = 0.35 }):Play()
-    end)
-
-    row.LayoutOrder = #parent:GetChildren()
-    return row
+local cachedTargetPos = nil
+local function pickPart(m)
+	for _, n in ipairs(PARTS[CFG.TARGET_PART] or {}) do
+		local p = m:FindFirstChild(n) if p and p:IsA("BasePart") then return p end
+	end
+	return headOf(m) or rootOf(m)
 end
 
-local list = new("UIListLayout", {
-    Padding = UDim.new(0, 8),
-    SortOrder = Enum.SortOrder.LayoutOrder,
-}, scroll)
+local lastCheck = 0
+RunService.Heartbeat:Connect(function()
+	if not CFG.SILENT then cachedTargetPos = nil return end
+	if tick() - lastCheck < 0.06 then return end
+	lastCheck = tick()
 
--- ================== CONTENT ==================
-makeRow(scroll, "ESP", "Hiện tên & khoảng cách", true, function(on)
-    if actions.esp then pcall(actions.esp, on) end
-end)
-makeRow(scroll, "Aimbot", "Khóa mục tiêu gần nhất", false, function(on)
-    if actions.aimbot then pcall(actions.aimbot, on) end
-end)
-makeRow(scroll, "Auto Farm", "Tự động farm mob/coin", false, function(on)
-    if actions.farm then pcall(actions.farm, on) end
-end)
-makeRow(scroll, "Speed", "Tăng tốc di chuyển", false, function(on)
-    if actions.speed then pcall(actions.speed, on) end
+	local cam = Workspace.CurrentCamera
+	local mc = LP.Character
+	local mr = mc and alive(mc) and rootOf(mc)
+	if not cam or not mr then cachedTargetPos = nil return end
+
+	local origin = cam.CFrame.Position
+	local ctr = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+	local rad = CFG.FOV * 0.5
+	local bestPos, bestDist = nil, math.huge
+
+	local function test(m, ok)
+		if not ok or not alive(m) then return end
+		local r = rootOf(m)
+		if not r or (r.Position - mr.Position).Magnitude > CFG.MAX_DIST then return end
+		local pt = pickPart(m)
+		if not pt then return end
+		local v, on = cam:WorldToViewportPoint(pt.Position)
+		if not on or v.Z <= 1 then return end
+		local d = (Vector2.new(v.X, v.Y) - ctr).Magnitude
+		if d <= rad and d < bestDist then
+			if (not CFG.WALL_CHECK) or canSee(origin, pt, m) then
+				bestPos, bestDist = pt.Position, d
+			end
+		end
+	end
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and p.Character then test(p.Character, enemyOf(p)) end
+	end
+	if CFG.BOT then
+		for _, b in ipairs(bots) do if b.Parent then test(b, true) end end
+	end
+	cachedTargetPos = bestPos
 end)
 
--- nút footer
-local foot = new("TextButton", {
-    Text = "LƯU CẤU HÌNH",
-    Size = UDim2.new(1, -28, 0, 34),
-    Position = UDim2.new(0, 14, 1, -46),
-    BackgroundColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
-    TextSize = 12,
-    TextColor3 = Color3.fromRGB(12, 12, 16),
-    AutoButtonColor = false,
-    ZIndex = 63,
-}, menu)
-corner(foot, UDim.new(0, 11))
-grad(foot, ACCENT, ACCENT2, 20)
-foot.MouseButton1Click:Connect(function()
-    TweenService:Create(foot, TWEEN_FAST, { Size = UDim2.new(1, -34, 0, 30), Position = UDim2.new(0, 17, 1, -44) }):Play()
-    task.wait(0.08)
-    TweenService:Create(foot, TWEEN_FAST, { Size = UDim2.new(1, -28, 0, 34), Position = UDim2.new(0, 14, 1, -46) }):Play()
-end)
-
--- ================== HIỂN THỊ MENU CẠNH BONG BÓNG ==================
-local menuOpen = false
-local function placeMenu()
-    local vp = viewport()
-    local bp = kb.AbsolutePosition
-    local bs = kb.AbsoluteSize
-    local x
-    if bp.X + bs.X / 2 > vp.X / 2 then
-        x = bp.X - CFG.menuWidth - 12
-    else
-        x = bp.X + bs.X + 12
-    end
-    x = clamp(x, 8, vp.X - CFG.menuWidth - 8)
-    local y = clamp(bp.Y + bs.Y / 2 - CFG.menuHeight / 2, 44, vp.Y - CFG.menuHeight - 44)
-    menu.Position = UDim2.fromOffset(x, y)
+if not getgenv().DZ_SAFE_HOOK and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+	getgenv().DZ_SAFE_HOOK = true
+	local oldNamecall
+	oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+		if not checkcaller() and CFG.SILENT and cachedTargetPos and self == Workspace then
+			local method = getnamecallmethod()
+			if method == "Raycast" then
+				local origin, dir = ...
+				if typeof(origin) == "Vector3" and typeof(dir) == "Vector3" and dir.Magnitude > 25 then
+					local delta = cachedTargetPos - origin
+					if delta.Magnitude > 2 and delta.Magnitude <= CFG.MAX_DIST then
+						return oldNamecall(self, origin, delta.Unit * math.max(dir.Magnitude, delta.Magnitude + 4), select(3, ...))
+					end
+				end
+			end
+		end
+		return oldNamecall(self, ...)
+	end)
 end
 
-local function openMenu()
-    if menuOpen then return end
-    menuOpen = true
-    placeMenu()
-    menu.Visible = true
-    menu.Size = UDim2.fromOffset(CFG.menuWidth * 0.92, CFG.menuHeight * 0.92)
-    menu.BackgroundTransparency = 1
-    TweenService:Create(menu, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-        Size = UDim2.fromOffset(CFG.menuWidth, CFG.menuHeight),
-        BackgroundTransparency = 0.06,
-    }):Play()
-    TweenService:Create(kb, TWEEN_FAST, { Rotation = 45 }):Play()
-    TweenService:Create(glow, TWEEN_FAST, { BackgroundTransparency = 0.85 }):Play()
+-- ================= MENU + NÚT K =================
+local g = Instance.new("ScreenGui", pg) g.Name = "DZ_FALLBACK_GUI" g.IgnoreGuiInset = true g.ResetOnSpawn = false g.DisplayOrder = 50
+local f = Instance.new("Frame", g)
+f.AnchorPoint = Vector2.new(0.5, 0.5) f.Position = UDim2.fromScale(0.5, 0.5) f.Size = UDim2.new(0, 290, 0, 266)
+f.BackgroundColor3 = Color3.fromRGB(16, 18, 23) f.BorderSizePixel = 0 f.Visible = false
+Instance.new("UICorner", f).CornerRadius = UDim.new(0, 12)
+Instance.new("UIListLayout", f).Padding = UDim.new(0, 6)
+local pad = Instance.new("UIPadding", f) pad.PaddingTop = UDim.new(0, 12) pad.PaddingLeft = UDim.new(0, 12) pad.PaddingRight = UDim.new(0, 12)
+
+local function mkSw(txt, key, cb)
+	local b = Instance.new("TextButton", f) b.Size = UDim2.new(1, 0, 0, 30) b.BorderSizePixel = 0
+	b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = Color3.new(1, 1, 1)
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+	local function rf()
+		b.Text = txt .. ": " .. (CFG[key] and "ON" or "OFF")
+		b.BackgroundColor3 = CFG[key] and Color3.fromRGB(38, 112, 78) or Color3.fromRGB(31, 35, 44)
+	end
+	rf()
+	b.Activated:Connect(function() CFG[key] = not CFG[key] rf() if cb then pcall(cb, CFG[key]) end end)
 end
+mkSw("ESP", "ESP")
+mkSw("ESP Bot", "BOT", scanBots)
+mkSw("Silent Aim", "SILENT", syncFov)
+mkSw("Wall Check (ko aim sau tường)", "WALL_CHECK")
+mkSw("No Recoil", "NR", function(v) if v then applyNoRec() else restoreR() end end)
 
-local function closeMenu()
-    if not menuOpen then return end
-    menuOpen = false
-    local t = TweenService:Create(menu, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-        Size = UDim2.fromOffset(CFG.menuWidth * 0.9, CFG.menuHeight * 0.9),
-        BackgroundTransparency = 1,
-    })
-    t:Play()
-    t.Completed:Connect(function()
-        if not menuOpen then menu.Visible = false end
-    end)
-    TweenService:Create(kb, TWEEN_FAST, { Rotation = 0 }):Play()
-end
+local partBtn = Instance.new("TextButton", f) partBtn.Size = UDim2.new(1, 0, 0, 30) partBtn.BorderSizePixel = 0
+partBtn.BackgroundColor3 = Color3.fromRGB(44, 50, 62) partBtn.Font = Enum.Font.GothamBold partBtn.TextSize = 12 partBtn.TextColor3 = Color3.new(1, 1, 1)
+Instance.new("UICorner", partBtn).CornerRadius = UDim.new(0, 8)
+local function rfPart() partBtn.Text = "Vùng aim: " .. PART_NAMES[CFG.TARGET_PART] end
+rfPart()
+partBtn.Activated:Connect(function() CFG.TARGET_PART = (CFG.TARGET_PART % #PARTS) + 1 rfPart() end)
 
-close.MouseButton1Click:Connect(closeMenu)
-
--- ================== KÉO THẢ + SNAP MÉP (kiểu định vị FF) ==================
-local dragging, dragInput, dragStart, startPos, moved = false, nil, nil, nil, false
-
-kb.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-        dragging, dragInput, dragStart, startPos, moved = true, input, input.Position, kb.Position, false
-        TweenService:Create(kb, TWEEN_FAST, { Size = UDim2.fromOffset(CFG.bubbleSize + 6, CFG.bubbleSize + 6) }):Play()
-        TweenService:Create(glow, TWEEN_FAST, { BackgroundTransparency = 0.3 }):Play()
-    end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-    if dragging and input == dragInput then
-        local delta = input.Position - dragStart
-        if delta.Magnitude > 8 then moved = true end
-        local vp = viewport()
-        local nx = clamp(startPos.X.Offset + delta.X, 6, vp.X - kb.AbsoluteSize.X - 6)
-        local ny = clamp(startPos.Y.Offset + delta.Y, 40, vp.Y - kb.AbsoluteSize.Y - 110)
-        kb.Position = UDim2.fromOffset(nx, ny)
-        glow.Position = kb.Position
-        if menuOpen then placeMenu() end
-    end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-    if dragging and input == dragInput then
-        dragging = false
-        local wasMoved = moved
-        local vp = viewport()
-        local pos = kb.AbsolutePosition
-        local targetX = CFG.snapMargin
-        if pos.X + kb.AbsoluteSize.X / 2 > vp.X / 2 then
-            targetX = vp.X - CFG.bubbleSize - CFG.snapMargin
-        end
-        local targetY = clamp(pos.Y, 40, vp.Y - CFG.bubbleSize - 110)
-        TweenService:Create(kb, TWEEN_SNAP, {
-            Position = UDim2.fromOffset(targetX, targetY),
-            Size = UDim2.fromOffset(CFG.bubbleSize, CFG.bubbleSize),
-        }):Play()
-        TweenService:Create(glow, TWEEN_SNAP, { Position = UDim2.fromOffset(targetX, targetY), BackgroundTransparency = 0.55 }):Play()
-        if menuOpen then
-            task.delay(0.12, placeMenu)
-        end
-        if not wasMoved then
-            if menuOpen then closeMenu() else openMenu() end
-        end
-    end
-end)
-
--- ================== API cho bố gắn code thật ==================
-local API = {}
-API.gui       = gui
-API.bubble    = kb
-API.menu      = menu
-API.state     = state
-API.actions   = actions         -- gán: API.actions.esp = function(on) ... end
-API.open      = openMenu
-API.close     = closeMenu
-API.toggle    = function() if menuOpen then closeMenu() else openMenu() end end
-getgenv().KaizoUI = API
-
-print("[KaizoUI] Sẵn sàng — bong bóng nổi đã hiện, chạm để mở menu.")
+local bg = Instance.new("ScreenGui", pg) bg.Name = "DZ_FALLBACK_BTN" bg.IgnoreGuiInset = true bg.ResetOnSpawn = false bg.DisplayOrder = 999
+local kb = Instance.new("TextButton", bg) kb.Size = UDim2.new(0, 48, 0, 48) kb.Position = UDim2.new(1, -72, 0.42, 0)
+kb.BackgroundColor3 = Color3.fromRGB(16, 18, 23) kb.Text = "K" kb.TextColor3 = Color3.fromRGB(130, 230, 180)
+kb.Font = Enum.Font.GothamBold kb.TextSize = 18
+Instance.new("UICorner", kb).CornerRadius = UDim.new(1, 0)
+local ai, sp, su, mv = nil, nil, nil, false
+kb.InputBegan:Connect(function(i) if not ai and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1) then ai, sp, su, mv = i, i.Position, kb.Position, false end end)
+UserInputService.InputChanged:Connect(function(i) if i == ai then local d = i.Position - sp if d.Magnitude > 10 then mv = true end if mv then kb.Position = UDim2.new(su.X.Scale, su.X.Offset + d.X, su.Y.Scale, su.Y.Offset + d.Y) end end end)
+UserInputService.InputEnded:Connect(function(i) if i == ai then local w = mv ai, mv = nil, false if not w then f.Visible = not f.Visible end end end)
