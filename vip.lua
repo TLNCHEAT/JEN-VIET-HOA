@@ -62,7 +62,9 @@ local function getPart(ch)
 end
 
 local pg = LP:WaitForChild("PlayerGui")
-for _, n in ipairs({"DZ_FOV", "KAIZO_GUI"}) do local o = pg:FindFirstChild(n) if o then o:Destroy() end end
+for _, n in ipairs({"DZ_FOV", "KAIZO_GUI", "KAIZO_BTN_GUI"}) do
+	local o = pg:FindFirstChild(n) if o then o:Destroy() end
+end
 local fg = Instance.new("ScreenGui")
 fg.Name = "DZ_FOV" fg.IgnoreGuiInset = true fg.ResetOnSpawn = false fg.DisplayOrder = 5 fg.Parent = pg
 local ring = Instance.new("Frame", fg)
@@ -130,39 +132,18 @@ end
 local function GetRoot(ch)
 	return ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("LowerTorso") or ch:FindFirstChild("Torso") or ch:FindFirstChildWhichIsA("BasePart")
 end
-local function getBounds3D(ch)
+local function Box(ch)
 	local r, h = GetRoot(ch), GetHead(ch)
 	if not r and not h then return nil end
-	local pos = r and r.Position or h.Position
-	local cf = r and r.CFrame or CFrame.new(pos)
-	local minY, maxY, found = math.huge, -math.huge, false
-	for _, d in ipairs(ch:GetDescendants()) do
-		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
-			local half = d.Size * 0.5
-			local y0, y1 = d.Position.Y - half.Y, d.Position.Y + half.Y
-			if y0 < minY then minY = y0 end
-			if y1 > maxY then maxY = y1 end
-			found = true
-		end
-	end
-	if not found then
-		minY, maxY = pos.Y - 3.0, pos.Y + 2.6
-	elseif h then
-		maxY = math.max(maxY, h.Position.Y + h.Size.Y * 0.55)
-	end
-	return Vector3.new(cf.Position.X, maxY + 0.15, cf.Position.Z), Vector3.new(cf.Position.X, minY - 0.1, cf.Position.Z)
-end
-local function Box(ch)
-	local topW, botW = getBounds3D(ch)
-	if not topW or not botW then return nil end
-	local t, ton = TS(topW)
-	local b, bon = TS(botW)
+	local basePos = r and r.Position or h.Position
+	local t, ton = TS(Vector3.new(basePos.X, basePos.Y + 3.0, basePos.Z))
+	local b, bon = TS(Vector3.new(basePos.X, basePos.Y - 3.2, basePos.Z))
 	if not ton and not bon then return nil end
 	local topY, botY = math.min(t.Y, b.Y), math.max(t.Y, b.Y)
 	local hh = botY - topY
-	if hh < 8 or hh > 2500 then return nil end
+	if hh < 10 or hh > 2200 then return nil end
 	local cx = (t.X + b.X) * 0.5
-	local w = math.clamp(hh * 0.52, 12, 460)
+	local w = math.clamp(hh * 0.48, 12, 360)
 	return cx - w * 0.5, topY, w, hh
 end
 local function HPCol(p)
@@ -214,25 +195,24 @@ local function upd(ch, o, col, isBot, cam, mp)
 	if not D or not o or not o.b or not alive(ch) then hide(o) return end
 	local r, h = GetRoot(ch), GetHead(ch) if not r or not h then hide(o) return end
 	local distStuds = (r.Position - mp).Magnitude if distStuds > CFG.MAXD then hide(o) return end
-	local vp = cam.ViewportSize local anchorPos = h.Position local hs, hon = TS(anchorPos) local m = 36
-	local inside = hon and hs.X > m and hs.X < vp.X - m and hs.Y > m and hs.Y < vp.Y - m
+	local vp = cam.ViewportSize local anchor = h.Position local hs, hon = TS(anchor) local pad = 24
+	local inside = hon and hs.X >= pad and hs.X <= (vp.X - pad) and hs.Y >= pad and hs.Y <= (vp.Y - pad)
 	if not inside then
-		for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht"}) do if o[k] then o[k].Visible = false end end
+		for _, k in ipairs({"bo", "b", "n", "d", "hbg", "hf", "ht", "hc", "sn"}) do if o[k] then o[k].Visible = false end end
 		if o.sk then for _, l in ipairs(o.sk) do l.Visible = false end end
-		if o.hc then o.hc.Visible = false end if o.sn then o.sn.Visible = false end
 		if CFG.OFF then
-			if not o.tl then o.tl = DN("Line", {Visible = false, Thickness = 3}) end
-			if not o.ad then o.ad = DN("Text", {Visible = false, Size = 12, Center = true, Outline = true, OutlineColor = Color3.new()}) end
-			if not o.ar then o.ar = useTri and DN("Triangle", {Visible = false, Filled = true}) or DN("Line", {Visible = false, Thickness = 3}) end
-			local pos, dir = calcArrow(cam, anchorPos, vp) local per = Vector2.new(-dir.Y, dir.X)
-			if o.tl then o.tl.Color = col o.tl.From = pos - dir * 18 o.tl.To = pos o.tl.Visible = true end
+			if not o.tl then o.tl = DN("Line", {Visible = false, Thickness = 2.5}) end
+			if not o.ad then o.ad = DN("Text", {Visible = false, Size = 11, Center = true, Outline = true, OutlineColor = Color3.new()}) end
+			if not o.ar then o.ar = useTri and DN("Triangle", {Visible = false, Filled = true}) or DN("Line", {Visible = false, Thickness = 2.5}) end
+			local pos, dir = calcArrow(cam, anchor, vp) local per = Vector2.new(-dir.Y, dir.X)
+			if o.tl then o.tl.Color = col o.tl.From = pos - dir * 14 o.tl.To = pos o.tl.Visible = true end
 			if o.ar then
 				o.ar.Color = col
-				if useTri then o.ar.PointA = pos + dir * 12 o.ar.PointB = pos - dir * 4 + per * 7 o.ar.PointC = pos - dir * 4 - per * 7
-				else o.ar.From = pos - dir * 4 o.ar.To = pos + dir * 10 end
+				if useTri then o.ar.PointA = pos + dir * 10 o.ar.PointB = pos - dir * 3 + per * 6 o.ar.PointC = pos - dir * 3 - per * 6
+				else o.ar.From = pos - dir * 3 o.ar.To = pos + dir * 9 end
 				o.ar.Visible = true
 			end
-			if o.ad then o.ad.Color = col o.ad.Position = pos + Vector2.new(0, 14) o.ad.Text = math.floor(distStuds / 3.14) .. "m" o.ad.Visible = true end
+			if o.ad then o.ad.Color = col o.ad.Position = pos + Vector2.new(0, 12) o.ad.Text = math.floor(distStuds / 3.14) .. "m" o.ad.Visible = true end
 		else
 			for _, k in ipairs({"tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
 		end
@@ -240,19 +220,19 @@ local function upd(ch, o, col, isBot, cam, mp)
 	end
 	for _, k in ipairs({"tl", "ar", "ad"}) do if o[k] then o[k].Visible = false end end
 	local x, y, w, hh = Box(ch) if not x then hide(o) return end
+	local cx = x + w * 0.5
 	local tc = (targetLock == ch) and Color3.fromRGB(255, 50, 50) or col
 	o.bo.Position = Vector2.new(x - 1, y - 1) o.bo.Size = Vector2.new(w + 2, hh + 2) o.bo.Visible = true
 	o.b.Color = tc o.b.Position = Vector2.new(x, y) o.b.Size = Vector2.new(w, hh) o.b.Visible = true
 	if CFG.HP then
 		local cur, max = GetHP(ch) local p = math.clamp(cur / math.max(max, 1), 0, 1)
-		local bw, bx = 4, x - 7 local fh = math.max(1, math.floor(hh * p))
+		local bw, bx = 3, x - 6 local fh = math.max(1, math.floor(hh * p))
 		o.hbg.Position = Vector2.new(bx, y) o.hbg.Size = Vector2.new(bw, hh) o.hbg.Visible = true
 		o.hf.Position = Vector2.new(bx, y + (hh - fh)) o.hf.Size = Vector2.new(bw, fh) o.hf.Color = HPCol(p) o.hf.Visible = true
-		o.ht.Text = math.floor(cur) .. "hp" o.ht.Position = Vector2.new(bx + bw * 0.5, math.max(6, y - 14)) o.ht.Visible = true
+		o.ht.Text = math.floor(cur) .. "hp" o.ht.Position = Vector2.new(cx, math.max(8, y - 28)) o.ht.Visible = true
 	else o.hbg.Visible = false o.hf.Visible = false o.ht.Visible = false end
-	local cx = x + w * 0.5
-	o.n.Text = (isBot and "[BOT] " or "") .. ch.Name o.n.Color = col o.n.Position = Vector2.new(cx, math.max(6, y - 16)) o.n.Visible = true
-	o.d.Text = "[" .. math.floor(distStuds / 3.14) .. "m]" o.d.Position = Vector2.new(cx, math.min(vp.Y - 14, y + hh + 2)) o.d.Visible = true
+	o.n.Text = (isBot and "[BOT] " or "") .. ch.Name o.n.Color = col o.n.Position = Vector2.new(cx, math.max(18, y - 15)) o.n.Visible = true
+	o.d.Text = "[" .. math.floor(distStuds / 3.14) .. "m]" o.d.Position = Vector2.new(cx, math.min(vp.Y - 14, y + hh + 3)) o.d.Visible = true
 	if CFG.SKEL then
 		if not o.sk then o.sk = {} for i = 1, 6 do o.sk[i] = DN("Line", {Visible = false, Thickness = 1.5, Transparency = .15}) end end
 		local bn, hd = {}, ch:FindFirstChild("Head")
@@ -341,8 +321,7 @@ local function isFiniteVec3(v)
 end
 local function aimPoint(ch)
 	if not ch then return nil end
-	local root = GetRoot(ch)
-	local head = ch:FindFirstChild("Head")
+	local root, head = GetRoot(ch), ch:FindFirstChild("Head")
 	local torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso")
 	local idx = CFG.BI or 1
 	local pt = idx == 1 and (head or torso or root) or idx == 2 and (torso or root or head) or (root or torso or head)
@@ -481,23 +460,26 @@ local function tap(btn, fn)
 	btn.Activated:Connect(function() if tick() - last < .2 then return end last = tick() pcall(fn) end)
 end
 local function dragOnly(h, obj, onClick)
-	local dn, mv, ds, sp = false, false
+	local activeInput, ds, sp, mv = nil, nil, nil, false
 	h.InputBegan:Connect(function(i)
+		if activeInput then return end
 		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			dn, mv, ds, sp = true, false, i.Position, obj.Position
+			activeInput = i ds, sp, mv = i.Position, obj.Position, false
 		end
 	end)
 	U.InputChanged:Connect(function(i)
-		if dn and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+		if i ~= activeInput then return end
+		if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
 			local d = i.Position - ds
-			if math.abs(d.X) > 6 or math.abs(d.Y) > 6 then mv = true end
+			if math.abs(d.X) > 10 or math.abs(d.Y) > 10 then mv = true end
 			if mv then obj.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y) end
 		end
 	end)
 	U.InputEnded:Connect(function(i)
-		if dn and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType.Touch) then
-			dn = false if not mv and onClick then pcall(onClick) end
-		end
+		if i ~= activeInput then return end
+		local wasMove = mv
+		activeInput, ds, sp, mv = nil, nil, nil, false
+		if not wasMove and onClick then pcall(onClick) end
 	end)
 end
 
@@ -621,13 +603,22 @@ local tip = Instance.new("TextLabel", main)
 tip.Position = UDim2.new(0, 238, 0, 358) tip.Size = UDim2.new(0, 210, 0, 26) tip.BackgroundTransparency = 1
 tip.TextColor3 = Color3.fromRGB(130, 135, 145) tip.Font = Enum.Font.Gotham tip.TextSize = 9 tip.TextXAlignment = Enum.TextXAlignment.Left tip.Text = "RightShift / K: bật tắt menu"
 
-local kBtn = Instance.new("TextButton", gui)
-kBtn.Name = "K_Toggle" kBtn.Size = UDim2.new(0, 44, 0, 44) kBtn.Position = UDim2.new(1, -64, .42, 0)
+local btnGui = Instance.new("ScreenGui")
+btnGui.Name = "KAIZO_BTN_GUI" btnGui.ResetOnSpawn = false btnGui.IgnoreGuiInset = true
+btnGui.DisplayOrder = 999 btnGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling btnGui.Parent = pg
+
+local kBtn = Instance.new("TextButton", btnGui)
+kBtn.Name = "K_Toggle" kBtn.Size = UDim2.new(0, 48, 0, 48) kBtn.Position = UDim2.new(1, -72, .42, 0)
 kBtn.BackgroundColor3 = Color3.fromRGB(24, 26, 31) kBtn.BorderSizePixel = 0 kBtn.Text = "K" kBtn.TextColor3 = Color3.fromRGB(170, 220, 185)
-kBtn.Font = Enum.Font.GothamBold kBtn.TextSize = 18 kBtn.AutoButtonColor = false kBtn.Active = true kBtn.ZIndex = 30
+kBtn.Font = Enum.Font.GothamBold kBtn.TextSize = 18 kBtn.AutoButtonColor = false kBtn.Active = true kBtn.ZIndex = 50
 Instance.new("UICorner", kBtn).CornerRadius = UDim.new(1, 0)
 local kSt = Instance.new("UIStroke", kBtn) kSt.Color = Color3.fromRGB(120, 170, 140) kSt.Thickness = 1.5
-dragOnly(kBtn, kBtn, function() main.Visible = not main.Visible end)
+
+local function toggleMenu()
+	main.Visible = not main.Visible
+	main.Position = UDim2.fromScale(.5, .5)
+end
+dragOnly(kBtn, kBtn, toggleMenu)
 
 task.spawn(function()
 	while true do
@@ -647,8 +638,8 @@ end)
 
 U.InputBegan:Connect(function(i, pr)
 	if pr then return end
-	if i.KeyCode == Enum.KeyCode.RightShift or i.KeyCode == Enum.KeyCode.K then main.Visible = not main.Visible end
+	if i.KeyCode == Enum.KeyCode.RightShift or i.KeyCode == Enum.KeyCode.K then toggleMenu() end
 end)
 
 task.spawn(function() task.wait(2) if CFG.NR then pcall(applyNoRec) end end)
-print("[Kaizo Hub v9 - Full Patch] Team=" .. tostring(K.myTeam()))
+print("[Kaizo Hub v3.6 - Full Merged] Team=" .. tostring(K.myTeam()))
